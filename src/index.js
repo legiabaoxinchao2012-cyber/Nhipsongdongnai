@@ -65,8 +65,12 @@ export default {
     };
 
     const getSigningKey = async () => {
-      const secret =
-        (env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET || env.GOOGLE_CLIENT_ID || "nsdn-default-key").trim();
+      const secret = (
+        env.SESSION_SECRET ||
+        env.GOOGLE_CLIENT_SECRET ||
+        env.GOOGLE_CLIENT_ID ||
+        "nsdn-default-key"
+      ).trim();
       return crypto.subtle.importKey(
         "raw",
         new TextEncoder().encode(secret),
@@ -150,23 +154,43 @@ export default {
 
     const colCache = globalThis.__nsdnColCache || (globalThis.__nsdnColCache = new Map());
 
-    const hasColumn = async (db, tableName, colName) => {
-      if (!db) return false;
-      const cacheKey = `${tableName}.${colName}`;
+    const getTableColumns = async (db, tableName) => {
+      if (!db || !tableName) return new Set();
+      const cacheKey = `cols:${tableName}`;
       if (colCache.has(cacheKey)) return colCache.get(cacheKey);
       try {
         const info = await db.prepare(`PRAGMA table_info(${tableName})`).all();
-        const exists = (info.results || []).some((c) => c.name === colName);
-        colCache.set(cacheKey, exists);
-        return exists;
+        const cols = new Set((info.results || []).map((c) => String(c.name)));
+        colCache.set(cacheKey, cols);
+        return cols;
+      } catch {
+        return new Set();
+      }
+    };
+
+    const hasColumn = async (db, tableName, colName) => {
+      const cols = await getTableColumns(db, tableName);
+      return cols.has(colName);
+    };
+
+    const ensureColumn = async (db, tableName, colName, colDef) => {
+      if (!db || !tableName || !colName) return false;
+      const cols = await getTableColumns(db, tableName);
+      if (cols.has(colName)) return true;
+      try {
+        await db.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`).run();
+        cols.add(colName);
+        return true;
       } catch {
         return false;
       }
     };
+
     const getClientIp = () =>
       request.headers.get("CF-Connecting-IP") ||
       request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
       "unknown";
+
     const isAdminUser = (user) => {
       if (!user?.email) return false;
       const emailLower = user.email.trim().toLowerCase();
@@ -196,7 +220,13 @@ export default {
         "kèo bóng"
       ];
       for (const word of badPatterns) {
-        if (lower === word || new RegExp(`(^|\\s|[^a-zA-ZÀ-ỹ0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|\\s|[^a-zA-ZÀ-ỹ0-9])`, "i").test(lower)) {
+        if (
+          lower === word ||
+          new RegExp(
+            `(^|\\s|[^a-zA-ZÀ-ỹ0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|\\s|[^a-zA-ZÀ-ỹ0-9])`,
+            "i"
+          ).test(lower)
+        ) {
           return { status: "flagged", reason: `Nội dung chứa từ ngữ cần kiểm duyệt (${word})` };
         }
       }
@@ -211,7 +241,7 @@ export default {
     const globalCache = globalThis.__nsdnSchemaReady || (globalThis.__nsdnSchemaReady = new Set());
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v1")) return;
+      if (!db || globalCache.has("v2")) return;
 
       await db.batch([
         db.prepare(
@@ -234,7 +264,6 @@ export default {
         ),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_author_email ON posts(author_email)`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS poll_votes (
@@ -246,7 +275,6 @@ export default {
           )`
         ),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_poll_votes_post ON poll_votes(post_id)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_poll_votes_user ON poll_votes(post_id, user_key)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS comments (
@@ -272,7 +300,6 @@ export default {
           )`
         ),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_reactions_post ON post_reactions(post_id, reaction_type)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_reactions_user ON post_reactions(user_key)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS user_profiles (
@@ -323,7 +350,6 @@ export default {
             created_at TEXT NOT NULL DEFAULT ''
           )`
         ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_notif_recipient ON notifications(recipient_key, created_at)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS direct_messages (
@@ -336,7 +362,6 @@ export default {
             created_at TEXT NOT NULL DEFAULT ''
           )`
         ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_key, recipient_key, created_at)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS content_reports (
@@ -349,7 +374,6 @@ export default {
             created_at TEXT NOT NULL DEFAULT ''
           )`
         ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_reports_status ON content_reports(status, created_at)`),
 
         db.prepare(
           `CREATE TABLE IF NOT EXISTS rate_limits (
@@ -360,31 +384,23 @@ export default {
         )
       ]);
 
-      // Đảm bảo tương thích nếu bảng posts cũ chưa có cột mới
-      const info = await db.prepare("PRAGMA table_info(posts)").all();
-      const existingCols = new Set((info.results || []).map((c) => c.name));
-      const extraPostCols = [
-        ["poll_question", "TEXT DEFAULT ''"],
-        ["poll_options_json", "TEXT DEFAULT '[]'"],
-        ["status", "TEXT NOT NULL DEFAULT 'approved'"],
-        ["moderation_reason", "TEXT DEFAULT ''"]
-      ];
-      for (const [col, def] of extraPostCols) {
-        if (!existingCols.has(col)) {
-          await db.prepare(`ALTER TABLE posts ADD COLUMN ${col} ${def}`).run();
-        }
-      }
+      // Đồng bộ cột an toàn cho các bảng hiện có
+      await ensureColumn(db, "posts", "image_url", "TEXT DEFAULT ''");
+      await ensureColumn(db, "posts", "likes_count", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "posts", "reposts_count", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "posts", "comments_count", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "posts", "poll_question", "TEXT DEFAULT ''");
+      await ensureColumn(db, "posts", "poll_options_json", "TEXT DEFAULT '[]'");
+      await ensureColumn(db, "posts", "status", "TEXT NOT NULL DEFAULT 'approved'");
+      await ensureColumn(db, "posts", "moderation_reason", "TEXT DEFAULT ''");
 
-      const profInfo = await db.prepare("PRAGMA table_info(user_profiles)").all();
-      const profCols = new Set((profInfo.results || []).map((c) => c.name));
-      if (!profCols.has("blocked")) {
-        await db.prepare(`ALTER TABLE user_profiles ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`).run();
-      }
-const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
-      const commentCols = new Set((commentInfo.results || []).map((c) => c.name));
-      if (!commentCols.has("status")) {
-        await db.prepare(`ALTER TABLE comments ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`).run();
-      }globalCache.add("v1");
+      await ensureColumn(db, "comments", "status", "TEXT NOT NULL DEFAULT 'approved'");
+      await ensureColumn(db, "user_profiles", "blocked", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "user_profiles", "user_key", "TEXT DEFAULT ''");
+      await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
+      await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
+
+      globalCache.add("v2");
     };
 
     // Chống spam theo chu kỳ 60 giây trên D1
@@ -424,8 +440,17 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
     const isUserBlocked = async (userKey) => {
       if (!env.DB || !userKey) return false;
       await ensureSchema(env.DB);
+      const hasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
+      if (!hasBlocked) return false;
+      const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
+      const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
+      const conds = [];
+      if (hasUserKey) conds.push("LOWER(user_key) = ?1");
+      if (hasEmail) conds.push("LOWER(email) = ?1");
+      if (!conds.length) return false;
+
       const row = await env.DB.prepare(
-        `SELECT blocked FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
+        `SELECT blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`
       )
         .bind(userKey.toLowerCase())
         .first();
@@ -437,6 +462,9 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       const actorKey = getUserKey(actor);
       if (actorKey && actorKey === recipientKey.toLowerCase()) return;
       await ensureSchema(env.DB);
+      const hasRecKey = await hasColumn(env.DB, "notifications", "recipient_key");
+      if (!hasRecKey) return;
+
       await env.DB.prepare(
         `INSERT INTO notifications (id, recipient_key, actor_name, actor_email, actor_picture, type, message, target_id, is_read, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)`
@@ -557,7 +585,7 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
         try {
           await ensureSchema(env.DB);
           const uKey = getUserKey(sessionObj);
-          if (uKey) {
+          if (uKey && (await hasColumn(env.DB, "user_profiles", "user_key"))) {
             await env.DB.prepare(
               `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
                VALUES (?1, ?2, ?3, '', ?4, 0, ?5)
@@ -661,20 +689,28 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       if (env.DB && userKey) {
         try {
           await ensureSchema(env.DB);
-          const saved = await env.DB.prepare(
-            `SELECT name, bio, picture, blocked FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
-          )
-            .bind(userKey)
-            .first();
-          if (saved) {
-            mergedUser = {
-              ...mergedUser,
-              name: saved.name || mergedUser.name,
-              bio: saved.bio ?? mergedUser.bio,
-              picture: saved.picture || mergedUser.picture,
-              avatar: saved.picture || mergedUser.picture,
-              blocked: Number(saved.blocked || 0) === 1
-            };
+          const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
+          const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
+          const conds = [];
+          if (hasUserKey) conds.push("LOWER(user_key) = ?1");
+          if (hasEmail) conds.push("LOWER(email) = ?1");
+
+          if (conds.length) {
+            const saved = await env.DB.prepare(
+              `SELECT name, bio, picture, COALESCE(blocked, 0) AS blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`
+            )
+              .bind(userKey)
+              .first();
+            if (saved) {
+              mergedUser = {
+                ...mergedUser,
+                name: saved.name || mergedUser.name,
+                bio: saved.bio ?? mergedUser.bio,
+                picture: saved.picture || mergedUser.picture,
+                avatar: saved.picture || mergedUser.picture,
+                blocked: Number(saved.blocked || 0) === 1
+              };
+            }
           }
         } catch {}
       }
@@ -791,74 +827,106 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       if (!env.DB) return [];
       await ensureSchema(env.DB);
 
-      const whereClause = includeHidden ? "" : "WHERE COALESCE(status, 'approved') != 'hidden'";
+      const postHasStatus = await hasColumn(env.DB, "posts", "status");
+      const postHasModReason = await hasColumn(env.DB, "posts", "moderation_reason");
+      const postHasPollQ = await hasColumn(env.DB, "posts", "poll_question");
+      const postHasPollOpts = await hasColumn(env.DB, "posts", "poll_options_json");
+      const postHasImg = await hasColumn(env.DB, "posts", "image_url");
+
+      const whereClause =
+        !includeHidden && postHasStatus
+          ? "WHERE COALESCE(status, 'approved') != 'hidden'"
+          : "";
+
+      const selectCols = [
+        "id",
+        "content",
+        postHasImg ? "COALESCE(image_url, '') AS image_url" : "'' AS image_url",
+        "author_name",
+        "author_email",
+        "author_picture",
+        "created_at",
+        "COALESCE(likes_count, 0) AS likes_count",
+        "COALESCE(reposts_count, 0) AS reposts_count",
+        "COALESCE(comments_count, 0) AS comments_count",
+        postHasPollQ ? "COALESCE(poll_question, '') AS poll_question" : "'' AS poll_question",
+        postHasPollOpts ? "COALESCE(poll_options_json, '[]') AS poll_options_json" : "'[]' AS poll_options_json",
+        postHasStatus ? "COALESCE(status, 'approved') AS status" : "'approved' AS status",
+        postHasModReason ? "COALESCE(moderation_reason, '') AS moderation_reason" : "'' AS moderation_reason"
+      ];
+
       const { results: rawPosts } = await env.DB.prepare(
-        `SELECT id, content, COALESCE(image_url, '') AS image_url,
-                author_name, author_email, author_picture, created_at,
-                COALESCE(likes_count, 0) AS likes_count,
-                COALESCE(reposts_count, 0) AS reposts_count,
-                COALESCE(comments_count, 0) AS comments_count,
-                COALESCE(poll_question, '') AS poll_question,
-                COALESCE(poll_options_json, '[]') AS poll_options_json,
-                COALESCE(status, 'approved') AS status,
-                COALESCE(moderation_reason, '') AS moderation_reason
-         FROM posts ${whereClause} ORDER BY created_at DESC, rowid DESC`
+        `SELECT ${selectCols.join(", ")} FROM posts ${whereClause} ORDER BY created_at DESC, rowid DESC`
       ).all();
 
+      const commentHasStatus = await hasColumn(env.DB, "comments", "status");
+      const commentWhere = commentHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
       const { results: commentCounts } = await env.DB.prepare(
-        `SELECT post_id, COUNT(*) AS total FROM comments WHERE COALESCE(status, 'approved') != 'hidden' GROUP BY post_id`
+        `SELECT post_id, COUNT(*) AS total FROM comments ${commentWhere} GROUP BY post_id`
       ).all();
       const commentCountMap = new Map(
         (commentCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
       );
 
-      const { results: likeCounts } = await env.DB.prepare(
-        `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
-      ).all();
-      const likeCountMap = new Map(
-        (likeCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
-      );
-
-      const { results: repostCounts } = await env.DB.prepare(
-        `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
-      ).all();
-      const repostCountMap = new Map(
-        (repostCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
-      );
-
-      const { results: allPollVotes } = await env.DB.prepare(
-        `SELECT post_id, user_key, option_index FROM poll_votes`
-      ).all();
-      const pollCountsByPost = new Map();
-      const myPollChoiceByPost = new Map();
-
-      for (const v of allPollVotes || []) {
-        const pid = String(v.post_id);
-        const optIdx = Number(v.option_index);
-        if (!pollCountsByPost.has(pid)) pollCountsByPost.set(pid, new Map());
-        const optMap = pollCountsByPost.get(pid);
-        optMap.set(optIdx, (optMap.get(optIdx) || 0) + 1);
-
-        if (userKey && String(v.user_key).toLowerCase() === userKey) {
-          myPollChoiceByPost.set(pid, optIdx);
-        }
-      }
-
+      const reactionHasUserKey = await hasColumn(env.DB, "post_reactions", "user_key");
+      const likeCountMap = new Map();
+      const repostCountMap = new Map();
       const likedSet = new Set();
       const repostedSet = new Set();
       const bookmarkedSet = new Set();
 
-      if (userKey) {
-        const { results: myReactions } = await env.DB.prepare(
-          `SELECT post_id, reaction_type FROM post_reactions WHERE LOWER(user_key) = ?1`
-        )
-          .bind(userKey)
-          .all();
-        for (const r of myReactions || []) {
-          const pid = String(r.post_id);
-          if (r.reaction_type === "like") likedSet.add(pid);
-          if (r.reaction_type === "repost") repostedSet.add(pid);
-          if (r.reaction_type === "bookmark") bookmarkedSet.add(pid);
+      if (reactionHasUserKey) {
+        const { results: likeCounts } = await env.DB.prepare(
+          `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
+        ).all();
+        for (const r of likeCounts || []) {
+          likeCountMap.set(String(r.post_id), Number(r.total) || 0);
+        }
+
+        const { results: repostCounts } = await env.DB.prepare(
+          `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
+        ).all();
+        for (const r of repostCounts || []) {
+          repostCountMap.set(String(r.post_id), Number(r.total) || 0);
+        }
+
+        if (userKey) {
+          const { results: myReactions } = await env.DB.prepare(
+            `SELECT post_id, reaction_type FROM post_reactions WHERE LOWER(user_key) = ?1`
+          )
+            .bind(userKey)
+            .all();
+          for (const r of myReactions || []) {
+            const pid = String(r.post_id);
+            if (r.reaction_type === "like") likedSet.add(pid);
+            if (r.reaction_type === "repost") repostedSet.add(pid);
+            if (r.reaction_type === "bookmark") bookmarkedSet.add(pid);
+          }
+        }
+      }
+
+      const pollHasUserKey = await hasColumn(env.DB, "poll_votes", "user_key");
+      const pollHasUserId = await hasColumn(env.DB, "poll_votes", "user_id");
+      const pollActorCol = pollHasUserKey ? "user_key" : pollHasUserId ? "user_id" : null;
+
+      const pollCountsByPost = new Map();
+      const myPollChoiceByPost = new Map();
+
+      if (pollActorCol) {
+        const { results: allPollVotes } = await env.DB.prepare(
+          `SELECT post_id, ${pollActorCol} AS actor_key, option_index FROM poll_votes`
+        ).all();
+
+        for (const v of allPollVotes || []) {
+          const pid = String(v.post_id);
+          const optIdx = Number(v.option_index);
+          if (!pollCountsByPost.has(pid)) pollCountsByPost.set(pid, new Map());
+          const optMap = pollCountsByPost.get(pid);
+          optMap.set(optIdx, (optMap.get(optIdx) || 0) + 1);
+
+          if (userKey && String(v.actor_key || "").toLowerCase() === userKey) {
+            myPollChoiceByPost.set(pid, optIdx);
+          }
         }
       }
 
@@ -1036,12 +1104,22 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
         let savedProfile = null;
         if (env.DB && targetIdentifier) {
           await ensureSchema(env.DB);
-          savedProfile = await env.DB.prepare(
-            `SELECT name, bio, picture, email, user_key FROM user_profiles
-             WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 OR LOWER(name) = ?1 LIMIT 1`
-          )
-            .bind(targetIdentifier.toLowerCase())
-            .first();
+          const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
+          const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
+          const hasName = await hasColumn(env.DB, "user_profiles", "name");
+          const conds = [];
+          if (hasUserKey) conds.push("LOWER(user_key) = ?1");
+          if (hasEmail) conds.push("LOWER(email) = ?1");
+          if (hasName) conds.push("LOWER(name) = ?1");
+
+          if (conds.length) {
+            savedProfile = await env.DB.prepare(
+              `SELECT name, bio, picture, email, ${hasUserKey ? "user_key" : "email AS user_key"} FROM user_profiles
+               WHERE ${conds.join(" OR ")} LIMIT 1`
+            )
+              .bind(targetIdentifier.toLowerCase())
+              .first();
+          }
         }
 
         const samplePost = matchingPosts[0] || null;
@@ -1243,8 +1321,7 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       const imageUrl = String(rawImage || "").trim();
 
       const pollQuestion = String(body.poll_question || body.pollQuestion || body.poll?.question || "").trim();
-      const rawPollOptions =
-        body.poll_options || body.pollOptions || body.poll?.options || [];
+      const rawPollOptions = body.poll_options || body.pollOptions || body.poll?.options || [];
       const pollOptions = Array.isArray(rawPollOptions)
         ? rawPollOptions
             .map((o) => String(typeof o === "string" ? o : o?.text || o?.label || "").trim())
@@ -1261,7 +1338,6 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
 
       const mod = checkContentModeration(`${content} ${pollQuestion}`);
 
-      // Đọc hồ sơ mới nhất nếu có
       let authorName = user.name || "Thành viên";
       let authorPicture = user.picture || "";
       if (env.DB && userKey) {
@@ -1373,8 +1449,11 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
         return jsonErr("Lựa chọn bình chọn không tồn tại.", 400);
       }
 
+      const hasUserKey = await hasColumn(env.DB, "poll_votes", "user_key");
+      const actorCol = hasUserKey ? "user_key" : "user_id";
+
       const existing = await env.DB.prepare(
-        `SELECT id, option_index FROM poll_votes WHERE post_id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`
+        `SELECT id, option_index FROM poll_votes WHERE post_id = ?1 AND LOWER(${actorCol}) = ?2 LIMIT 1`
       )
         .bind(postId, userKey)
         .first();
@@ -1389,7 +1468,7 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
         }
       } else {
         await env.DB.prepare(
-          `INSERT INTO poll_votes (id, post_id, user_key, option_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`
+          `INSERT INTO poll_votes (id, post_id, ${actorCol}, option_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`
         )
           .bind(crypto.randomUUID(), postId, userKey, optionIndex, new Date().toISOString())
           .run();
@@ -1462,9 +1541,9 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
           .first();
         const count = Number(countRow?.total || 0);
 
-        if (reactionType === "like") {
+        if (reactionType === "like" && (await hasColumn(env.DB, "posts", "likes_count"))) {
           await env.DB.prepare(`UPDATE posts SET likes_count = ?1 WHERE id = ?2`).bind(count, postId).run();
-        } else if (reactionType === "repost") {
+        } else if (reactionType === "repost" && (await hasColumn(env.DB, "posts", "reposts_count"))) {
           await env.DB.prepare(`UPDATE posts SET reposts_count = ?1 WHERE id = ?2`).bind(count, postId).run();
         }
 
@@ -1517,16 +1596,19 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
 
       try {
         await ensureSchema(env.DB);
+        const commentHasStatus = await hasColumn(env.DB, "comments", "status");
+        const statusCond = commentHasStatus ? "COALESCE(status, 'approved') != 'hidden'" : "1=1";
+
         const { results } = postId
           ? await env.DB.prepare(
               `SELECT id, post_id, content, author_name, author_email, author_picture, created_at
-               FROM comments WHERE post_id = ?1 AND COALESCE(status, 'approved') != 'hidden' ORDER BY rowid ASC`
+               FROM comments WHERE post_id = ?1 AND ${statusCond} ORDER BY rowid ASC`
             )
               .bind(postId)
               .all()
           : await env.DB.prepare(
               `SELECT id, post_id, content, author_name, author_email, author_picture, created_at
-               FROM comments WHERE COALESCE(status, 'approved') != 'hidden' ORDER BY rowid ASC`
+               FROM comments WHERE ${statusCond} ORDER BY rowid ASC`
             ).all();
 
         return jsonOk({ ok: true, comments: results || [] });
@@ -1604,15 +1686,20 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
             )
             .run();
 
+          const commentHasStatus = await hasColumn(env.DB, "comments", "status");
+          const statusCond = commentHasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
           const countRow = await env.DB.prepare(
-            `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 AND COALESCE(status, 'approved') != 'hidden'`
+            `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`
           )
             .bind(postId)
             .first();
           commentsCount = Number(countRow?.total || 0);
-          await env.DB.prepare(`UPDATE posts SET comments_count = ?1 WHERE id = ?2`)
-            .bind(commentsCount, postId)
-            .run();
+
+          if (await hasColumn(env.DB, "posts", "comments_count")) {
+            await env.DB.prepare(`UPDATE posts SET comments_count = ?1 WHERE id = ?2`)
+              .bind(commentsCount, postId)
+              .run();
+          }
 
           if (commentStatus === "approved") {
             const postOwner = await env.DB.prepare(`SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`)
@@ -1649,8 +1736,10 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
       if (!env.DB) return jsonOk({ hashtags: [] });
       await ensureSchema(env.DB);
+      const postHasStatus = await hasColumn(env.DB, "posts", "status");
+      const whereClause = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
       const { results } = await env.DB.prepare(
-        `SELECT content FROM posts WHERE COALESCE(status, 'approved') != 'hidden' ORDER BY rowid DESC LIMIT 500`
+        `SELECT content FROM posts ${whereClause} ORDER BY rowid DESC LIMIT 500`
       ).all();
 
       const tagCounts = new Map();
@@ -1694,13 +1783,18 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       if (!env.DB) return jsonOk({ users: [] });
 
       await ensureSchema(env.DB);
+      const profHasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
+      const profWhere = profHasBlocked ? "WHERE COALESCE(blocked, 0) = 0" : "";
+      const postHasStatus = await hasColumn(env.DB, "posts", "status");
+      const postWhere = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
+
       const [{ results: profiles }, { results: postAuthors }, { results: followingRows }] =
         await Promise.all([
           env.DB.prepare(
-            `SELECT user_key, email, name, bio, picture FROM user_profiles WHERE COALESCE(blocked, 0) = 0 ORDER BY updated_at DESC LIMIT 50`
+            `SELECT user_key, email, name, bio, picture FROM user_profiles ${profWhere} ORDER BY updated_at DESC LIMIT 50`
           ).all(),
           env.DB.prepare(
-            `SELECT author_email, author_name, author_picture, COUNT(*) AS posts_count FROM posts WHERE COALESCE(status, 'approved') != 'hidden' GROUP BY author_email, author_name, author_picture LIMIT 50`
+            `SELECT author_email, author_name, author_picture, COUNT(*) AS posts_count FROM posts ${postWhere} GROUP BY author_email, author_name, author_picture LIMIT 50`
           ).all(),
           myKey
             ? env.DB.prepare(`SELECT LOWER(target_key) AS t FROM user_follows WHERE LOWER(follower_key) = ?1`)
@@ -1930,17 +2024,28 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
       if (!env.DB) return jsonOk({ ok: true, flaggedPosts: [], reports: [], users: [] });
 
       await ensureSchema(env.DB);
+      const postHasStatus = await hasColumn(env.DB, "posts", "status");
+      const postHasModReason = await hasColumn(env.DB, "posts", "moderation_reason");
+      const profHasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
+
+      const flaggedQuery = postHasStatus
+        ? env.DB.prepare(
+            `SELECT id, content, author_name, author_email, status, ${
+              postHasModReason ? "moderation_reason" : "'' AS moderation_reason"
+            }, created_at FROM posts WHERE status = 'flagged' OR status = 'hidden' ORDER BY rowid DESC LIMIT 50`
+          ).all()
+        : Promise.resolve({ results: [] });
+
       const [{ results: flagged }, { results: reports }, { results: users }] = await Promise.all([
-        env.DB.prepare(
-          `SELECT id, content, author_name, author_email, status, moderation_reason, created_at
-           FROM posts WHERE status = 'flagged' OR status = 'hidden' ORDER BY rowid DESC LIMIT 50`
-        ).all(),
+        flaggedQuery,
         env.DB.prepare(
           `SELECT id, reporter_key, target_type, target_id, reason, status, created_at
            FROM content_reports WHERE status = 'open' ORDER BY rowid DESC LIMIT 50`
         ).all(),
         env.DB.prepare(
-          `SELECT user_key, email, name, blocked FROM user_profiles ORDER BY updated_at DESC LIMIT 50`
+          `SELECT user_key, email, name, ${
+            profHasBlocked ? "blocked" : "0 AS blocked"
+          } FROM user_profiles ORDER BY updated_at DESC LIMIT 50`
         ).all()
       ]);
 
@@ -1976,7 +2081,7 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
           env.DB.prepare(`DELETE FROM poll_votes WHERE post_id = ?1`).bind(postId),
           env.DB.prepare(`DELETE FROM posts WHERE id = ?1`).bind(postId)
         ]);
-      } else {
+      } else if (await hasColumn(env.DB, "posts", "status")) {
         const nextStatus = action === "approve" ? "approved" : "hidden";
         await env.DB.prepare(`UPDATE posts SET status = ?1 WHERE id = ?2`)
           .bind(nextStatus, postId)
@@ -2005,11 +2110,13 @@ const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
 
       if (!targetKey) return jsonErr("Thiếu tài khoản mục tiêu.", 400);
       await ensureSchema(env.DB);
-      await env.DB.prepare(
-        `UPDATE user_profiles SET blocked = ?1 WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`
-      )
-        .bind(blocked, targetKey)
-        .run();
+      if (await hasColumn(env.DB, "user_profiles", "blocked")) {
+        await env.DB.prepare(
+          `UPDATE user_profiles SET blocked = ?1 WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`
+        )
+          .bind(blocked, targetKey)
+          .run();
+      }
 
       return jsonOk({ ok: true, userKey: targetKey, blocked: blocked === 1 });
     }
