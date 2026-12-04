@@ -148,11 +148,25 @@ export default {
         .trim()
         .toLowerCase();
 
+    const colCache = globalThis.__nsdnColCache || (globalThis.__nsdnColCache = new Map());
+
+    const hasColumn = async (db, tableName, colName) => {
+      if (!db) return false;
+      const cacheKey = `${tableName}.${colName}`;
+      if (colCache.has(cacheKey)) return colCache.get(cacheKey);
+      try {
+        const info = await db.prepare(`PRAGMA table_info(${tableName})`).all();
+        const exists = (info.results || []).some((c) => c.name === colName);
+        colCache.set(cacheKey, exists);
+        return exists;
+      } catch {
+        return false;
+      }
+    };
     const getClientIp = () =>
       request.headers.get("CF-Connecting-IP") ||
       request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
       "unknown";
-
     const isAdminUser = (user) => {
       if (!user?.email) return false;
       const emailLower = user.email.trim().toLowerCase();
