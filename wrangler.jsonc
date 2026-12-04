@@ -10,8 +10,17 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "nhip_song_dong_nai_db",
-      "database_id": "THAY_DATABASE_ID_CUA_BAN"
+      "database_name": "mxh-google-db-02",
+      "database_id": "6a2afc9c-45b0-420a-90ce-a09dd2741fa8"
     }
   ]
 }
+```[cite: 4, 11]
+
+### Bước tiếp theo sau khi commit
+
+* Quay lại **Workers & Pages -> nhip-song-dong-nai-cf -> Deployments** và đợi bản build mới chạy xong (lần này sẽ hết lỗi `code: 10021` vì đã có đúng `database_id`)[cite: 10, 11].
+* Vào mục **Bindings** (hoặc **Settings -> Bindings**) của Worker để kiểm tra binding `DB` đã trỏ đúng sang `mxh-google-db-02` chưa[cite: 10, 11].
+* Mở web, nhấn **`Ctrl + F5`** rồi kiểm tra lại giao diện và dữ liệu.
+
+Nếu bản build mới có báo thêm lỗi nào (ví dụ liên quan đến bảng/cột trong 14 tables của `mxh-google-db-02` hay biến môi trường), cứ chụp log gửi lên đây mình xem tiếp cho bạn[cite: 11].
