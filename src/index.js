@@ -54,7 +54,6 @@ export default {
         });
       }
 
-      // Đổi code lấy access_token
       const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -78,13 +77,11 @@ export default {
         );
       }
 
-      // Lấy thông tin user từ Google
       const userRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
         headers: { Authorization: `Bearer ${tokenData.access_token}` }
       });
       const googleUser = await userRes.json();
 
-      // Lưu thông tin user vào cookie đơn giản để quay về trang chủ
       const sessionPayload = btoa(
         unescape(
           encodeURIComponent(
@@ -107,7 +104,6 @@ export default {
       });
     }
 
-    // Helper đọc user từ cookie
     const getCurrentUser = () => {
       const cookieHeader = request.headers.get("Cookie") || "";
       const match = cookieHeader.match(/(?:^|;\s*)nsdn_session=([^;]+)/);
@@ -121,13 +117,13 @@ export default {
 
     const getUserKey = (user) => (user?.email || user?.id || "").trim().toLowerCase();
 
-    // Helper đảm bảo bảng posts tồn tại và đủ cột
     const ensurePostsTable = async (db) => {
       await db
         .prepare(
           `CREATE TABLE IF NOT EXISTS posts (
             id TEXT PRIMARY KEY,
             content TEXT NOT NULL DEFAULT '',
+            image_url TEXT DEFAULT '',
             author_name TEXT DEFAULT '',
             author_email TEXT DEFAULT '',
             author_picture TEXT DEFAULT '',
@@ -144,6 +140,7 @@ export default {
 
       const neededCols = [
         ["content", "TEXT NOT NULL DEFAULT ''"],
+        ["image_url", "TEXT DEFAULT ''"],
         ["author_name", "TEXT DEFAULT ''"],
         ["author_email", "TEXT DEFAULT ''"],
         ["author_picture", "TEXT DEFAULT ''"],
@@ -160,7 +157,6 @@ export default {
       }
     };
 
-    // Helper đảm bảo bảng comments tồn tại và đủ cột
     const ensureCommentsTable = async (db) => {
       await db
         .prepare(
@@ -175,27 +171,8 @@ export default {
           )`
         )
         .run();
-
-      const info = await db.prepare("PRAGMA table_info(comments)").all();
-      const existingCols = new Set((info.results || []).map((c) => c.name));
-
-      const neededCols = [
-        ["post_id", "TEXT NOT NULL DEFAULT ''"],
-        ["content", "TEXT NOT NULL DEFAULT ''"],
-        ["author_name", "TEXT DEFAULT ''"],
-        ["author_email", "TEXT DEFAULT ''"],
-        ["author_picture", "TEXT DEFAULT ''"],
-        ["created_at", "TEXT NOT NULL DEFAULT ''"]
-      ];
-
-      for (const [colName, colDef] of neededCols) {
-        if (!existingCols.has(colName)) {
-          await db.prepare(`ALTER TABLE comments ADD COLUMN ${colName} ${colDef}`).run();
-        }
-      }
     };
 
-    // Helper đảm bảo bảng reactions (like / repost / bookmark theo từng user)
     const ensureReactionsTable = async (db) => {
       await db
         .prepare(
@@ -216,107 +193,199 @@ export default {
       return Response.json({ authenticated: Boolean(user), user });
     }
 
-    // 4. Lấy danh sách bài viết (kèm số like, comment, repost và trạng thái của user hiện tại)
-    if (url.pathname === "/api/posts" && request.method === "GET") {
+    // 4. Upload ảnh (hỗ trợ FormData hoặc base64 data URL)
+    const isUploadRoute =
+      url.pathname === "/api/upload" ||
+      url.pathname === "/api/media" ||
+      url.pathname === "/api/posts/upload";
+
+    if (isUploadRoute && request.method === "POST") {
+      const user = getCurrentUser();
+      if (!user) {
+        return Response.json(
+          { error: "Bạn cần đăng nhập Google trước khi tải ảnh." },
+          { status: 401 }
+        );
+      }
+
+      try {
+        const contentType = request.headers.get("Content-Type") || "";
+        let dataUrl = "";
+
+        if (contentType.includes("multipart/form-data")) {
+          const formData = await request.formData();
+          const file =
+            formData.get("file") ||
+            formData.get("image") ||
+            formData.get("photo") ||
+            formData.get("media");
+
+          if (!file || typeof file.arrayBuffer !== "function") {
+            return Response.json({ error: "Không tìm thấy tệp ảnh tải lên." }, { status: 400 });
+          }
+
+          if (file.size > 2 * 1024 * 1024) {
+            return Response.json(
+              { error: "Ảnh tải lên tối đa 2MB để lưu trực tiếp trên hệ thống." },
+              { status: 400 }
+            );
+          }
+
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let binary = "";
+          for (let i = 0; i < bytes.length; i += 1) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          const mime = file.type || "image/jpeg";
+          dataUrl = `data:${mime};base64,${btoa(binary)}`;
+        } else {
+          const body = await request.json().catch(() => ({}));
+          dataUrl = (body.image || body.url || body.dataUrl || body.base64 || "").trim();
+        }
+
+        if (!dataUrl) {
+          return Response.json({ error: "Dữ liệu ảnh trống." }, { status: 400 });
+        }
+
+        return Response.json({
+          ok: true,
+          url: dataUrl,
+          image_url: dataUrl,
+          imageUrl: dataUrl
+        });
+      } catch (err) {
+        return Response.json(
+          { error: `Lỗi tải ảnh: ${String(err)}` },
+          { status: 500 }
+        );
+      }
+    }
+
+    // Helper build danh sách bài viết kèm counts + reaction của user
+    const loadEnrichedPosts = async (onlyBookmarked = false) => {
       const user = getCurrentUser();
       const userKey = getUserKey(user);
 
-      if (env.DB) {
-        try {
-          await ensurePostsTable(env.DB);
-          await ensureCommentsTable(env.DB);
-          await ensureReactionsTable(env.DB);
+      if (!env.DB) return [];
 
-          const { results: rawPosts } = await env.DB.prepare(
-            `SELECT id, content, author_name, author_email, author_picture, created_at,
-                    COALESCE(likes_count, 0) AS likes_count,
-                    COALESCE(reposts_count, 0) AS reposts_count,
-                    COALESCE(comments_count, 0) AS comments_count
-             FROM posts ORDER BY rowid DESC`
-          ).all();
+      await ensurePostsTable(env.DB);
+      await ensureCommentsTable(env.DB);
+      await ensureReactionsTable(env.DB);
 
-          const { results: commentCounts } = await env.DB.prepare(
-            `SELECT post_id, COUNT(*) AS total FROM comments GROUP BY post_id`
-          ).all();
-          const commentCountMap = new Map(
-            (commentCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
-          );
+      const { results: rawPosts } = await env.DB.prepare(
+        `SELECT id, content, COALESCE(image_url, '') AS image_url,
+                author_name, author_email, author_picture, created_at,
+                COALESCE(likes_count, 0) AS likes_count,
+                COALESCE(reposts_count, 0) AS reposts_count,
+                COALESCE(comments_count, 0) AS comments_count
+         FROM posts ORDER BY rowid DESC`
+      ).all();
 
-          const { results: likeCounts } = await env.DB.prepare(
-            `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
-          ).all();
-          const likeCountMap = new Map(
-            (likeCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
-          );
+      const { results: commentCounts } = await env.DB.prepare(
+        `SELECT post_id, COUNT(*) AS total FROM comments GROUP BY post_id`
+      ).all();
+      const commentCountMap = new Map(
+        (commentCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
+      );
 
-          const { results: repostCounts } = await env.DB.prepare(
-            `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
-          ).all();
-          const repostCountMap = new Map(
-            (repostCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
-          );
+      const { results: likeCounts } = await env.DB.prepare(
+        `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
+      ).all();
+      const likeCountMap = new Map(
+        (likeCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
+      );
 
-          let userLikedSet = new Set();
-          let userRepostedSet = new Set();
-          let userBookmarkedSet = new Set();
+      const { results: repostCounts } = await env.DB.prepare(
+        `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
+      ).all();
+      const repostCountMap = new Map(
+        (repostCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
+      );
 
-          if (userKey) {
-            const { results: myReactions } = await env.DB.prepare(
-              `SELECT post_id, reaction_type FROM post_reactions WHERE user_key = ?1`
-            )
-              .bind(userKey)
-              .all();
+      let userLikedSet = new Set();
+      let userRepostedSet = new Set();
+      let userBookmarkedSet = new Set();
 
-            for (const r of myReactions || []) {
-              const pid = String(r.post_id);
-              if (r.reaction_type === "like") userLikedSet.add(pid);
-              if (r.reaction_type === "repost") userRepostedSet.add(pid);
-              if (r.reaction_type === "bookmark") userBookmarkedSet.add(pid);
-            }
-          }
+      if (userKey) {
+        const { results: myReactions } = await env.DB.prepare(
+          `SELECT post_id, reaction_type FROM post_reactions WHERE user_key = ?1`
+        )
+          .bind(userKey)
+          .all();
 
-          const posts = (rawPosts || []).map((p) => {
-            const pid = String(p.id);
-            const commentsCount = commentCountMap.has(pid)
-              ? commentCountMap.get(pid)
-              : Number(p.comments_count) || 0;
-            const likesCount = likeCountMap.has(pid)
-              ? likeCountMap.get(pid)
-              : Number(p.likes_count) || 0;
-            const repostsCount = repostCountMap.has(pid)
-              ? repostCountMap.get(pid)
-              : Number(p.reposts_count) || 0;
-
-            const liked = userLikedSet.has(pid);
-            const reposted = userRepostedSet.has(pid);
-            const bookmarked = userBookmarkedSet.has(pid);
-
-            return {
-              ...p,
-              likes_count: likesCount,
-              likesCount,
-              comments_count: commentsCount,
-              commentsCount,
-              reposts_count: repostsCount,
-              repostsCount,
-              liked,
-              isLiked: liked,
-              reposted,
-              isReposted: reposted,
-              bookmarked,
-              isBookmarked: bookmarked
-            };
-          });
-
-          return Response.json({ posts });
-        } catch (err) {
-          return Response.json({ posts: [], error: String(err) }, { status: 500 });
+        for (const r of myReactions || []) {
+          const pid = String(r.post_id);
+          if (r.reaction_type === "like") userLikedSet.add(pid);
+          if (r.reaction_type === "repost") userRepostedSet.add(pid);
+          if (r.reaction_type === "bookmark") userBookmarkedSet.add(pid);
         }
       }
-      return Response.json({ posts: [] });
+
+      const enriched = (rawPosts || []).map((p) => {
+        const pid = String(p.id);
+        const commentsCount = commentCountMap.has(pid)
+          ? commentCountMap.get(pid)
+          : Number(p.comments_count) || 0;
+        const likesCount = likeCountMap.has(pid)
+          ? likeCountMap.get(pid)
+          : Number(p.likes_count) || 0;
+        const repostsCount = repostCountMap.has(pid)
+          ? repostCountMap.get(pid)
+          : Number(p.reposts_count) || 0;
+
+        const liked = userLikedSet.has(pid);
+        const reposted = userRepostedSet.has(pid);
+        const bookmarked = userBookmarkedSet.has(pid);
+        const images = p.image_url ? [p.image_url] : [];
+
+        return {
+          ...p,
+          imageUrl: p.image_url || "",
+          images,
+          likes_count: likesCount,
+          likesCount,
+          comments_count: commentsCount,
+          commentsCount,
+          reposts_count: repostsCount,
+          repostsCount,
+          liked,
+          isLiked: liked,
+          reposted,
+          isReposted: reposted,
+          bookmarked,
+          isBookmarked: bookmarked
+        };
+      });
+
+      if (onlyBookmarked) {
+        return enriched.filter((item) => item.bookmarked);
+      }
+
+      return enriched;
+    };
+
+    // 5. Lấy danh sách bài viết hoặc bài viết đã lưu
+    if (
+      (url.pathname === "/api/posts" ||
+        url.pathname === "/api/bookmarks" ||
+        url.pathname === "/api/posts/bookmarked") &&
+      request.method === "GET"
+    ) {
+      const onlyBookmarked =
+        url.pathname === "/api/bookmarks" ||
+        url.pathname === "/api/posts/bookmarked" ||
+        url.searchParams.get("bookmarked") === "true" ||
+        url.searchParams.get("saved") === "true";
+
+      try {
+        const posts = await loadEnrichedPosts(onlyBookmarked);
+        return Response.json({ posts, bookmarks: posts });
+      } catch (err) {
+        return Response.json({ posts: [], bookmarks: [], error: String(err) }, { status: 500 });
+      }
     }
 
-    // Tạo bài viết mới
+    // 6. Tạo bài viết mới (hỗ trợ kèm ảnh)
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = getCurrentUser();
       if (!user) {
@@ -334,13 +403,27 @@ export default {
       }
 
       const content = (body.content || body.text || body.body || "").trim();
-      if (!content) {
-        return Response.json({ error: "Nội dung bài viết không được để trống." }, { status: 400 });
+      const rawImage =
+        body.image_url ||
+        body.imageUrl ||
+        body.image ||
+        (Array.isArray(body.images) ? body.images[0] : "") ||
+        "";
+      const imageUrl = String(rawImage || "").trim();
+
+      if (!content && !imageUrl) {
+        return Response.json(
+          { error: "Vui lòng nhập nội dung hoặc chọn ảnh trước khi đăng." },
+          { status: 400 }
+        );
       }
 
       const post = {
         id: crypto.randomUUID(),
         content,
+        image_url: imageUrl,
+        imageUrl,
+        images: imageUrl ? [imageUrl] : [],
         author_name: user.name || "Thành viên",
         author_email: user.email || "",
         author_picture: user.picture || "",
@@ -360,12 +443,13 @@ export default {
         try {
           await ensurePostsTable(env.DB);
           await env.DB.prepare(
-            `INSERT INTO posts (id, content, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, 0)`
+            `INSERT INTO posts (id, content, image_url, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0)`
           )
             .bind(
               post.id,
               post.content,
+              post.image_url,
               post.author_name,
               post.author_email,
               post.author_picture,
@@ -383,7 +467,7 @@ export default {
       return Response.json({ ok: true, post }, { status: 201 });
     }
 
-    // 5. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
+    // 7. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
     const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark)$/);
     const isGenericReaction = url.pathname === "/api/reactions" || url.pathname === "/api/posts/react";
 
@@ -475,6 +559,7 @@ export default {
           postId,
           type: reactionType,
           active,
+          bookmarked: reactionType === "bookmark" ? active : undefined,
           count,
           likes_count: reactionType === "like" ? count : undefined,
           reposts_count: reactionType === "repost" ? count : undefined
@@ -487,7 +572,7 @@ export default {
       }
     }
 
-    // 6. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
+    // 8. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
 
