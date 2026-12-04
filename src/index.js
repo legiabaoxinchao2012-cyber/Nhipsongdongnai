@@ -86,10 +86,10 @@ export default {
         unescape(
           encodeURIComponent(
             JSON.stringify({
-              id: googleUser.id,
-              email: googleUser.email,
-              name: googleUser.name,
-              picture: googleUser.picture,
+              id: googleUser.id || googleUser.email || "me",
+              email: googleUser.email || "",
+              name: googleUser.name || "Thành viên",
+              picture: googleUser.picture || "",
               bio: ""
             })
           )
@@ -110,7 +110,12 @@ export default {
       const match = cookieHeader.match(/(?:^|;\s*)nsdn_session=([^;]+)/);
       if (!match) return null;
       try {
-        return JSON.parse(decodeURIComponent(escape(atob(match[1]))));
+        const parsed = JSON.parse(decodeURIComponent(escape(atob(match[1]))));
+        if (!parsed || (!parsed.email && !parsed.name && !parsed.id)) return null;
+        return {
+          ...parsed,
+          id: parsed.id || parsed.email || "me"
+        };
       } catch {
         return null;
       }
@@ -121,7 +126,7 @@ export default {
       return `nsdn_session=${payload}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`;
     };
 
-    const getUserKey = (user) => (user?.email || user?.id || "").trim().toLowerCase();
+    const getUserKey = (user) => (user?.email || user?.id || user?.name || "").trim().toLowerCase();
 
     const ensurePostsTable = async (db) => {
       await db
@@ -208,6 +213,19 @@ export default {
         .run();
     };
 
+    const ensureFollowsTable = async (db) => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS user_follows (
+            id TEXT PRIMARY KEY,
+            follower_key TEXT NOT NULL,
+            target_key TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT ''
+          )`
+        )
+        .run();
+    };
+
     // 3. Kiểm tra trạng thái đăng nhập hiện tại (kèm bio/tên/ảnh mới nhất từ D1)
     if (url.pathname === "/api/auth/me") {
       const user = getCurrentUser();
@@ -215,12 +233,12 @@ export default {
         return Response.json({ authenticated: false, user: null });
       }
       const userKey = getUserKey(user);
-      let mergedUser = { ...user, bio: user.bio || "" };
+      let mergedUser = { ...user, id: user.id || user.email || "me", bio: user.bio || "" };
       if (env.DB && userKey) {
         try {
           await ensureProfilesTable(env.DB);
           const savedProfile = await env.DB.prepare(
-            `SELECT name, bio, picture FROM user_profiles WHERE user_key = ?1 LIMIT 1`
+            `SELECT name, bio, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
           )
             .bind(userKey)
             .first();
@@ -361,7 +379,7 @@ export default {
 
       if (userKey) {
         const { results: myReactions } = await env.DB.prepare(
-          `SELECT post_id, reaction_type FROM post_reactions WHERE user_key = ?1`
+          `SELECT post_id, reaction_type FROM post_reactions WHERE LOWER(user_key) = ?1`
         )
           .bind(userKey)
           .all();
@@ -417,7 +435,55 @@ export default {
       return enriched;
     };
 
-    // 5. Đọc và cập nhật trang cá nhân (/api/profile, /api/me/profile, /api/users/me, /api/users/:id)
+    // 5. Theo dõi / bỏ theo dõi thành viên (/api/users/:id/follow hoặc /api/follow)
+    const followMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow$/);
+    if ((followMatch || url.pathname === "/api/follow") && request.method === "POST") {
+      const currentUser = getCurrentUser();
+      const followerKey = getUserKey(currentUser);
+      if (!currentUser || !followerKey) {
+        return Response.json(
+          { error: "Bạn cần đăng nhập Google để theo dõi." },
+          { status: 401 }
+        );
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const targetKey = decodeURIComponent(
+        (followMatch?.[1] || body.targetId || body.userId || body.email || "").trim()
+      ).toLowerCase();
+
+      if (!targetKey || targetKey === followerKey) {
+        return Response.json({ ok: true, following: false, isFollowing: false });
+      }
+
+      if (env.DB) {
+        await ensureFollowsTable(env.DB);
+        const existing = await env.DB.prepare(
+          `SELECT id FROM user_follows WHERE follower_key = ?1 AND target_key = ?2 LIMIT 1`
+        )
+          .bind(followerKey, targetKey)
+          .first();
+
+        let following = false;
+        if (existing?.id) {
+          await env.DB.prepare(`DELETE FROM user_follows WHERE id = ?1`).bind(existing.id).run();
+          following = false;
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO user_follows (id, follower_key, target_key, created_at) VALUES (?1, ?2, ?3, ?4)`
+          )
+            .bind(crypto.randomUUID(), followerKey, targetKey, new Date().toISOString())
+            .run();
+          following = true;
+        }
+
+        return Response.json({ ok: true, following, isFollowing: following });
+      }
+
+      return Response.json({ ok: true, following: false, isFollowing: false });
+    }
+
+    // 6. Đọc và cập nhật trang cá nhân (/api/profile, /api/me/profile, /api/users/me, /api/users/:id)
     const userProfileMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/profile)?$/);
     const isProfileRoute =
       url.pathname === "/api/profile" ||
@@ -426,55 +492,100 @@ export default {
 
     if (isProfileRoute && request.method === "GET") {
       const currentUser = getCurrentUser();
-      const rawParam = userProfileMatch?.[1] || "";
-      const isSelf =
-        !rawParam ||
-        rawParam.toLowerCase() === "me" ||
-        (currentUser?.email && decodeURIComponent(rawParam).toLowerCase() === currentUser.email.toLowerCase());
-
-      const targetIdentifier = decodeURIComponent(
-        (isSelf ? currentUser?.email || currentUser?.name || "" : rawParam) ||
-          url.searchParams.get("user") ||
-          url.searchParams.get("email") ||
-          ""
+      const rawParam = decodeURIComponent(userProfileMatch?.[1] || "").trim().toLowerCase();
+      const queryTarget = (
+        url.searchParams.get("user") ||
+        url.searchParams.get("email") ||
+        url.searchParams.get("id") ||
+        ""
       )
         .trim()
         .toLowerCase();
 
+      const myKeys = new Set(
+        [
+          currentUser?.id,
+          currentUser?.email,
+          currentUser?.email?.split("@")[0],
+          currentUser?.name
+        ]
+          .filter(Boolean)
+          .map((v) => String(v).trim().toLowerCase())
+      );
+
+      const effectiveParam = rawParam || queryTarget;
+      const isSelf =
+        !effectiveParam ||
+        effectiveParam === "me" ||
+        effectiveParam === "self" ||
+        myKeys.has(effectiveParam);
+
+      const targetIdentifier = isSelf
+        ? currentUser?.email || currentUser?.id || currentUser?.name || ""
+        : effectiveParam;
+
       try {
         const allPosts = await loadEnrichedPosts(false);
         const matchingPosts = targetIdentifier
-          ? allPosts.filter(
-              (p) =>
-                (p.author_email || "").toLowerCase() === targetIdentifier ||
-                (p.author_name || "").toLowerCase() === targetIdentifier ||
-                (p.author_email || "").toLowerCase().split("@")[0] === targetIdentifier
-            )
-          : currentUser
-          ? allPosts.filter(
-              (p) =>
-                (p.author_email || "").toLowerCase() === (currentUser.email || "").toLowerCase()
-            )
+          ? allPosts.filter((p) => {
+              const pEmail = (p.author_email || "").toLowerCase();
+              const pHandle = pEmail.split("@")[0];
+              const pName = (p.author_name || "").toLowerCase();
+              const tLower = targetIdentifier.toLowerCase();
+              if (isSelf && currentUser) {
+                return (
+                  (currentUser.email && pEmail === currentUser.email.toLowerCase()) ||
+                  (!pEmail && currentUser.name && pName === currentUser.name.toLowerCase())
+                );
+              }
+              return pEmail === tLower || pHandle === tLower || pName === tLower;
+            })
           : allPosts;
 
         let savedProfile = null;
         if (env.DB && targetIdentifier) {
           await ensureProfilesTable(env.DB);
           savedProfile = await env.DB.prepare(
-            `SELECT name, bio, picture, email FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
+            `SELECT name, bio, picture, email, user_key FROM user_profiles
+             WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 OR LOWER(name) = ?1 LIMIT 1`
           )
-            .bind(targetIdentifier)
+            .bind(targetIdentifier.toLowerCase())
             .first();
         }
 
         const samplePost = matchingPosts[0] || null;
+        const resolvedName =
+          savedProfile?.name ||
+          (isSelf ? currentUser?.name : "") ||
+          samplePost?.author_name ||
+          targetIdentifier ||
+          "Thành viên";
+        const resolvedEmail =
+          savedProfile?.email ||
+          (isSelf ? currentUser?.email || "" : samplePost?.author_email || "");
+        const resolvedPicture =
+          savedProfile?.picture ||
+          (isSelf ? currentUser?.picture : "") ||
+          samplePost?.author_picture ||
+          "";
+
         const profile = {
-          id: savedProfile?.email || samplePost?.author_email || (isSelf ? currentUser?.id : "") || targetIdentifier || "member",
-          name: savedProfile?.name || (isSelf ? currentUser?.name : "") || samplePost?.author_name || targetIdentifier || "Thành viên",
+          id:
+            savedProfile?.email ||
+            (isSelf ? currentUser?.id || currentUser?.email : "") ||
+            samplePost?.author_email ||
+            targetIdentifier ||
+            "member",
+          name: resolvedName,
+          displayName: resolvedName,
           bio: savedProfile?.bio ?? (isSelf ? currentUser?.bio || "" : ""),
-          email: savedProfile?.email || samplePost?.author_email || (isSelf ? currentUser?.email || "" : ""),
-          picture: savedProfile?.picture || (isSelf ? currentUser?.picture : "") || samplePost?.author_picture || "",
-          avatar: savedProfile?.picture || (isSelf ? currentUser?.picture : "") || samplePost?.author_picture || "",
+          email: resolvedEmail,
+          picture: resolvedPicture,
+          avatar: resolvedPicture,
+          isOwnProfile: Boolean(isSelf && currentUser),
+          is_own_profile: Boolean(isSelf && currentUser),
+          isMe: Boolean(isSelf && currentUser),
+          canEdit: Boolean(isSelf && currentUser),
           postsCount: matchingPosts.length
         };
 
@@ -482,6 +593,8 @@ export default {
           ok: true,
           profile,
           user: profile,
+          isOwnProfile: profile.isOwnProfile,
+          canEdit: profile.canEdit,
           posts: matchingPosts
         });
       } catch (err) {
@@ -565,8 +678,8 @@ export default {
       return Response.json(
         {
           ok: true,
-          profile: updatedUser,
-          user: updatedUser
+          profile: { ...updatedUser, isOwnProfile: true, canEdit: true },
+          user: { ...updatedUser, isOwnProfile: true, canEdit: true }
         },
         {
           status: 200,
@@ -577,7 +690,7 @@ export default {
       );
     }
 
-    // 6. Lấy danh sách bài viết hoặc bài viết đã lưu
+    // 7. Lấy danh sách bài viết hoặc bài viết đã lưu
     if (
       (url.pathname === "/api/posts" ||
         url.pathname === "/api/bookmarks" ||
@@ -598,7 +711,7 @@ export default {
       }
     }
 
-    // 7. Tạo bài viết mới (hỗ trợ kèm ảnh)
+    // 8. Tạo bài viết mới (hỗ trợ kèm ảnh)
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = getCurrentUser();
       if (!user) {
@@ -680,7 +793,7 @@ export default {
       return Response.json({ ok: true, post }, { status: 201 });
     }
 
-    // 8. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
+    // 9. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
     const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark)$/);
     const isGenericReaction = url.pathname === "/api/reactions" || url.pathname === "/api/posts/react";
 
@@ -730,7 +843,7 @@ export default {
         await ensureReactionsTable(env.DB);
 
         const existing = await env.DB.prepare(
-          `SELECT id FROM post_reactions WHERE post_id = ?1 AND user_key = ?2 AND reaction_type = ?3 LIMIT 1`
+          `SELECT id FROM post_reactions WHERE post_id = ?1 AND LOWER(user_key) = ?2 AND reaction_type = ?3 LIMIT 1`
         )
           .bind(postId, userKey, reactionType)
           .first();
@@ -785,7 +898,7 @@ export default {
       }
     }
 
-    // 9. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
+    // 10. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
 
