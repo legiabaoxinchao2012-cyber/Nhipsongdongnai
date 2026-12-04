@@ -366,8 +366,11 @@ export default {
       if (!profCols.has("blocked")) {
         await db.prepare(`ALTER TABLE user_profiles ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`).run();
       }
-
-      globalCache.add("v1");
+const commentInfo = await db.prepare("PRAGMA table_info(comments)").all();
+      const commentCols = new Set((commentInfo.results || []).map((c) => c.name));
+      if (!commentCols.has("status")) {
+        await db.prepare(`ALTER TABLE comments ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`).run();
+      }globalCache.add("v1");
     };
 
     // Chống spam theo chu kỳ 60 giây trên D1
