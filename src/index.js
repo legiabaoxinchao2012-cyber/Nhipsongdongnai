@@ -116,6 +116,12 @@ export default {
       return `nsdn_session=; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=0`;
     };
 
+    const makeHandle = (emailOrName) => {
+      const raw = String(emailOrName || "member").split("@")[0].trim().toLowerCase();
+      const cleaned = raw.replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+      return cleaned || "member";
+    };
+
     const getCurrentUser = async () => {
       const cookieHeader = request.headers.get("Cookie") || "";
       const match = cookieHeader.match(/(?:^|;\s*)nsdn_session=([^;]+)/);
@@ -134,14 +140,20 @@ export default {
         if (parsed.exp && Number(parsed.exp) < Date.now()) return null;
         const email = String(parsed.email || "").trim();
         const displayName = String(parsed.name || email || parsed.id || "Thành viên").trim();
+        const pic = String(parsed.picture || parsed.avatar || "").trim();
+        const handle = makeHandle(email || displayName);
         return {
           ...parsed,
           id: String(parsed.id || email || "me"),
           email,
           name: displayName,
           displayName,
-          picture: String(parsed.picture || "").trim(),
-          avatar: String(parsed.picture || parsed.avatar || "").trim(),
+          display_name: displayName,
+          username: handle,
+          handle,
+          picture: pic,
+          avatar: pic,
+          avatar_url: pic,
           bio: String(parsed.bio || "")
         };
       } catch {
@@ -273,7 +285,7 @@ export default {
     const globalCache = globalThis.__nsdnSchemaReady || (globalThis.__nsdnSchemaReady = new Set());
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v3")) return;
+      if (!db || globalCache.has("v4")) return;
 
       const createStatements = [
         `CREATE TABLE IF NOT EXISTS posts (
@@ -394,10 +406,10 @@ export default {
       await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
 
-      globalCache.add("v3");
+      globalCache.add("v4");
     };
 
-    const checkRateLimit = async (actionName, userKey, maxHits = 25) => {
+    const checkRateLimit = async (actionName, userKey, maxHits = 30) => {
       if (!env.DB) return true;
       await ensureSchema(env.DB);
       const actor = userKey || `ip:${getClientIp()}`;
@@ -473,6 +485,17 @@ export default {
       );
     };
 
+    const canManageOwner = (currentUser, ownerEmail = "", ownerName = "") => {
+      if (!currentUser) return false;
+      if (isAdminUser(currentUser)) return true;
+      const uEmail = String(currentUser.email || "").trim().toLowerCase();
+      const oEmail = String(ownerEmail || "").trim().toLowerCase();
+      if (uEmail && oEmail && uEmail === oEmail) return true;
+      const uName = String(currentUser.name || "").trim().toLowerCase();
+      const oName = String(ownerName || "").trim().toLowerCase();
+      return Boolean(!oEmail && uName && oName && uName === oName);
+    };
+
     if (url.pathname === "/debug-oauth") {
       return jsonOk({
         ok: true,
@@ -487,7 +510,7 @@ export default {
       });
     }
 
-    // 1. Chuyển hướng người dùng sang trang đăng nhập Google
+    // 1. Chuyển hướng sang trang đăng nhập Google
     if (url.pathname === "/auth/google") {
       if (!env.GOOGLE_CLIENT_ID) {
         return withCors(
@@ -509,7 +532,7 @@ export default {
       return withCors(Response.redirect(googleAuthUrl.toString(), 302));
     }
 
-    // 2. Nhận mã code từ Google trả về: tài khoản mới dùng Gmail làm tên và logo Google làm ảnh đại diện
+    // 2. Callback Google: tài khoản mới dùng Gmail làm tên và ảnh Google làm avatar
     if (url.pathname === "/auth/google/callback") {
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
@@ -580,7 +603,6 @@ export default {
           resolvedPicture = String(existingProfile.picture || googlePicture || "").trim();
           resolvedBio = String(existingProfile.bio || "");
         } else if (await hasColumn(env.DB, "user_profiles", "user_key")) {
-          // Tài khoản mới tạo: tên mặc định là Gmail, logo mặc định là ảnh tài khoản Google
           resolvedName = email || googleUser.name || "Thành viên";
           resolvedPicture = googlePicture;
           await safeRun(
@@ -593,13 +615,18 @@ export default {
         }
       }
 
+      const handle = makeHandle(email || resolvedName);
       const sessionObj = {
         id: googleUser.id || email || "me",
         email,
         name: resolvedName,
         displayName: resolvedName,
+        display_name: resolvedName,
+        username: handle,
+        handle,
         picture: resolvedPicture,
         avatar: resolvedPicture,
+        avatar_url: resolvedPicture,
         bio: resolvedBio,
         exp: Date.now() + 7 * 24 * 60 * 60 * 1000
       };
@@ -678,13 +705,18 @@ export default {
 
       const userKey = getUserKey(user);
       const fallbackName = user.email || user.name || "Thành viên";
+      const handle = makeHandle(user.email || fallbackName);
       let mergedUser = {
         ...user,
         name: fallbackName,
         displayName: fallbackName,
+        display_name: fallbackName,
+        username: handle,
+        handle,
         bio: user.bio || "",
         picture: user.picture || "",
         avatar: user.picture || "",
+        avatar_url: user.picture || "",
         isAdmin: isAdminUser(user)
       };
 
@@ -709,9 +741,11 @@ export default {
               ...mergedUser,
               name: finalName,
               displayName: finalName,
+              display_name: finalName,
               bio: saved.bio ?? mergedUser.bio,
               picture: finalPic,
               avatar: finalPic,
+              avatar_url: finalPic,
               blocked: Number(saved.blocked || 0) === 1
             };
           }
@@ -732,7 +766,7 @@ export default {
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi tải ảnh.", 401);
       if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế thao tác.", 403);
-      if (!(await checkRateLimit("upload", userKey, 20))) {
+      if (!(await checkRateLimit("upload", userKey, 30))) {
         return jsonErr("Bạn tải ảnh quá nhanh, vui lòng thử lại sau 1 phút.", 429);
       }
 
@@ -815,7 +849,8 @@ export default {
           image_url: mediaUrl,
           imageUrl: mediaUrl,
           picture: mediaUrl,
-          avatar: mediaUrl
+          avatar: mediaUrl,
+          avatar_url: mediaUrl
         });
       } catch (err) {
         return jsonErr(`Lỗi tải ảnh: ${String(err)}`, 500);
@@ -961,7 +996,7 @@ export default {
           const text = typeof item === "string" ? item : String(item?.text || item?.label || "");
           const votes = optVoteMap.get(idx) || 0;
           totalVotes += votes;
-          return { index: idx, text, label: text, votes };
+          return { index: idx, id: idx, text, label: text, votes };
         });
 
         const poll =
@@ -970,7 +1005,8 @@ export default {
                 question: p.poll_question || "",
                 options: pollOptions,
                 totalVotes,
-                userVote: myVote
+                userVote: myVote,
+                selectedOption: myVote
               }
             : null;
 
@@ -980,11 +1016,17 @@ export default {
         const images = p.image_url ? [p.image_url] : [];
         const authorName = String(p.author_name || p.author_email || "Thành viên").trim();
         const authorPicture = String(p.author_picture || "").trim();
+        const authorHandle = makeHandle(p.author_email || authorName);
+        const canDelete = canManageOwner(user, p.author_email, authorName);
 
         return {
           ...p,
           author_name: authorName,
+          authorName,
+          author_handle: authorHandle,
+          authorHandle,
           author_picture: authorPicture,
+          authorAvatar: authorPicture,
           imageUrl: p.image_url || "",
           images,
           likes_count: likesCount,
@@ -999,6 +1041,7 @@ export default {
           isReposted: reposted,
           bookmarked,
           isBookmarked: bookmarked,
+          canDelete,
           poll
         };
       });
@@ -1006,7 +1049,7 @@ export default {
       return onlyBookmarked ? enriched.filter((item) => item.bookmarked) : enriched;
     };
 
-    // 6. Theo dõi / bỏ theo dõi thành viên (an toàn với cả user_follows và follows)
+    // 6. Theo dõi / bỏ theo dõi
     const followMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow$/);
     if ((followMatch || url.pathname === "/api/follow") && request.method === "POST") {
       const currentUser = await getCurrentUser();
@@ -1016,7 +1059,7 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       const targetKey = decodeURIComponent(
-        String(followMatch?.[1] || body.targetId || body.userId || body.email || "").trim()
+        String(followMatch?.[1] || body.targetId || body.targetKey || body.userId || body.email || "").trim()
       ).toLowerCase();
 
       if (!targetKey || targetKey === followerKey) {
@@ -1159,6 +1202,46 @@ export default {
             samplePost?.author_picture ||
             ""
         ).trim();
+        const handle = makeHandle(resolvedEmail || resolvedName);
+
+        let followersCount = 0;
+        let followingCount = 0;
+        let isFollowing = false;
+        const profileLookupKey = String(
+          savedProfile?.user_key || resolvedEmail || targetIdentifier || ""
+        )
+          .trim()
+          .toLowerCase();
+
+        if (
+          env.DB &&
+          profileLookupKey &&
+          (await hasColumn(env.DB, "user_follows", "follower_key")) &&
+          (await hasColumn(env.DB, "user_follows", "target_key"))
+        ) {
+          const fRow = await safeFirst(
+            env.DB,
+            `SELECT COUNT(*) AS total FROM user_follows WHERE LOWER(target_key) = ?1`,
+            [profileLookupKey]
+          );
+          const fgRow = await safeFirst(
+            env.DB,
+            `SELECT COUNT(*) AS total FROM user_follows WHERE LOWER(follower_key) = ?1`,
+            [profileLookupKey]
+          );
+          followersCount = Number(fRow?.total || 0);
+          followingCount = Number(fgRow?.total || 0);
+
+          const myKey = getUserKey(currentUser);
+          if (myKey) {
+            const rel = await safeFirst(
+              env.DB,
+              `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`,
+              [myKey, profileLookupKey]
+            );
+            isFollowing = Boolean(rel?.id);
+          }
+        }
 
         const isOwn = Boolean(isSelf && currentUser);
         const profile = {
@@ -1169,14 +1252,21 @@ export default {
             "member",
           name: resolvedName,
           displayName: resolvedName,
+          display_name: resolvedName,
+          username: handle,
+          handle,
           bio: savedProfile?.bio ?? (isOwn ? currentUser?.bio || "" : ""),
           email: resolvedEmail,
           picture: resolvedPicture,
           avatar: resolvedPicture,
+          avatar_url: resolvedPicture,
           isOwnProfile: isOwn,
           is_own_profile: isOwn,
           isMe: isOwn,
           canEdit: isOwn,
+          isFollowing,
+          followersCount,
+          followingCount,
           postsCount: matchingPosts.length
         };
 
@@ -1253,13 +1343,18 @@ export default {
       }
 
       const finalPic = nextPicture || currentUser.picture || "";
+      const handle = makeHandle(currentUser.email || nextName);
       const updatedUser = {
         ...currentUser,
         name: nextName,
         displayName: nextName,
+        display_name: nextName,
+        username: handle,
+        handle,
         bio: nextBio,
         picture: finalPic,
-        avatar: finalPic
+        avatar: finalPic,
+        avatar_url: finalPic
       };
 
       const cookieStr = await buildSessionCookie(updatedUser);
@@ -1320,7 +1415,7 @@ export default {
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi đăng bài.", 401);
       if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế đăng bài.", 403);
-      if (!(await checkRateLimit("create_post", userKey, 15))) {
+      if (!(await checkRateLimit("create_post", userKey, 25))) {
         return jsonErr("Bạn đăng bài quá nhanh, vui lòng thử lại sau 1 phút.", 429);
       }
 
@@ -1336,11 +1431,14 @@ export default {
         body.image_url ||
         body.imageUrl ||
         body.image ||
+        body.picture ||
         (Array.isArray(body.images) ? body.images[0] : "") ||
         "";
       const imageUrl = String(rawImage || "").trim();
 
-      const pollQuestion = String(body.poll_question || body.pollQuestion || body.poll?.question || "").trim();
+      const pollQuestion = String(
+        body.poll_question || body.pollQuestion || body.poll?.question || ""
+      ).trim();
       const rawPollOptions = body.poll_options || body.pollOptions || body.poll?.options || [];
       const pollOptions = Array.isArray(rawPollOptions)
         ? rawPollOptions
@@ -1373,6 +1471,7 @@ export default {
 
       const postId = crypto.randomUUID();
       const createdAt = new Date().toISOString();
+      const authorHandle = makeHandle(user.email || authorName);
 
       const post = {
         id: postId,
@@ -1381,8 +1480,12 @@ export default {
         imageUrl,
         images: imageUrl ? [imageUrl] : [],
         author_name: authorName,
+        authorName,
+        author_handle: authorHandle,
+        authorHandle,
         author_email: user.email || "",
         author_picture: authorPicture,
+        authorAvatar: authorPicture,
         created_at: createdAt,
         likes_count: 0,
         likesCount: 0,
@@ -1393,15 +1496,17 @@ export default {
         liked: false,
         reposted: false,
         bookmarked: false,
+        canDelete: true,
         status: mod.status,
         moderation_reason: mod.reason,
         poll:
           pollQuestion || pollOptions.length >= 2
             ? {
                 question: pollQuestion,
-                options: pollOptions.map((text, idx) => ({ index: idx, text, label: text, votes: 0 })),
+                options: pollOptions.map((text, idx) => ({ index: idx, id: idx, text, label: text, votes: 0 })),
                 totalVotes: 0,
-                userVote: null
+                userVote: null,
+                selectedOption: null
               }
             : null
       };
@@ -1434,7 +1539,43 @@ export default {
       return jsonOk({ ok: true, post, flagged: mod.status === "flagged" }, 201);
     }
 
-    // 9b. Bình chọn thăm dò ý kiến
+    // 9b. Xóa bài viết
+    const deletePostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
+    const isDeletePostRoute =
+      (deletePostMatch && request.method === "DELETE") ||
+      (url.pathname === "/api/posts/delete" && request.method === "POST");
+
+    if (isDeletePostRoute) {
+      const currentUser = await getCurrentUser();
+      if (!currentUser) return jsonErr("Bạn cần đăng nhập để xóa bài viết.", 401);
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+      const postId = decodeURIComponent(
+        String(deletePostMatch?.[1] || body.postId || body.post_id || body.id || "").trim()
+      );
+      if (!postId) return jsonErr("Thiếu mã bài viết cần xóa.", 400);
+
+      await ensureSchema(env.DB);
+      const postRow = await safeFirst(
+        env.DB,
+        `SELECT id, author_email, author_name FROM posts WHERE id = ?1 LIMIT 1`,
+        [postId]
+      );
+      if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
+      if (!canManageOwner(currentUser, postRow.author_email, postRow.author_name)) {
+        return jsonErr("Bạn chỉ có thể xóa bài viết của chính mình.", 403);
+      }
+
+      await safeRun(env.DB, `DELETE FROM comments WHERE post_id = ?1`, [postId]);
+      await safeRun(env.DB, `DELETE FROM post_reactions WHERE post_id = ?1`, [postId]);
+      await safeRun(env.DB, `DELETE FROM poll_votes WHERE post_id = ?1`, [postId]);
+      await safeRun(env.DB, `DELETE FROM posts WHERE id = ?1`, [postId]);
+
+      return jsonOk({ ok: true, deleted: true, postId });
+    }
+
+    // 9c. Bình chọn thăm dò ý kiến
     const pollVoteMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/poll\/vote$/);
     if ((pollVoteMatch || url.pathname === "/api/polls/vote") && request.method === "POST") {
       const user = await getCurrentUser();
@@ -1446,7 +1587,9 @@ export default {
       const postId = decodeURIComponent(
         String(pollVoteMatch?.[1] || body.postId || body.post_id || "").trim()
       );
-      const optionIndex = Number(body.optionIndex ?? body.option_index ?? body.choice ?? -1);
+      const optionIndex = Number(
+        body.optionIndex ?? body.option_index ?? body.optionId ?? body.option_id ?? body.choice ?? -1
+      );
 
       if (!postId || !Number.isInteger(optionIndex) || optionIndex < 0) {
         return jsonErr("Dữ liệu bình chọn không hợp lệ.", 400);
@@ -1508,7 +1651,7 @@ export default {
       const userKey = getUserKey(user);
       if (!user || !userKey) return jsonErr("Bạn cần đăng nhập Google để thực hiện tương tác.", 401);
       if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế tương tác.", 403);
-      if (!(await checkRateLimit("react", userKey, 60))) {
+      if (!(await checkRateLimit("react", userKey, 80))) {
         return jsonErr("Bạn thao tác quá nhanh, vui lòng chậm lại một chút.", 429);
       }
 
@@ -1602,11 +1745,63 @@ export default {
       });
     }
 
-    // 11. Lấy và đăng bình luận
+    // 11. Lấy, đăng và xóa bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
+    const deleteCommentMatch = url.pathname.match(/^\/api\/comments\/([^/]+)$/);
+    const isDeleteCommentRoute =
+      (deleteCommentMatch && request.method === "DELETE") ||
+      (url.pathname === "/api/comments/delete" && request.method === "POST");
+
+    if (isDeleteCommentRoute) {
+      const currentUser = await getCurrentUser();
+      if (!currentUser) return jsonErr("Bạn cần đăng nhập để xóa bình luận.", 401);
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+      const commentId = decodeURIComponent(
+        String(deleteCommentMatch?.[1] || body.commentId || body.comment_id || body.id || "").trim()
+      );
+      if (!commentId) return jsonErr("Thiếu mã bình luận cần xóa.", 400);
+
+      await ensureSchema(env.DB);
+      const commentRow = await safeFirst(
+        env.DB,
+        `SELECT id, post_id, author_email, author_name FROM comments WHERE id = ?1 LIMIT 1`,
+        [commentId]
+      );
+      if (!commentRow) return jsonErr("Không tìm thấy bình luận.", 404);
+      if (!canManageOwner(currentUser, commentRow.author_email, commentRow.author_name)) {
+        return jsonErr("Bạn chỉ có thể xóa bình luận của chính mình.", 403);
+      }
+
+      await safeRun(env.DB, `DELETE FROM comments WHERE id = ?1`, [commentId]);
+
+      const postId = String(commentRow.post_id || "");
+      let commentsCount = 0;
+      if (postId) {
+        const commentHasStatus = await hasColumn(env.DB, "comments", "status");
+        const statusCond = commentHasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
+        const countRow = await safeFirst(
+          env.DB,
+          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`,
+          [postId]
+        );
+        commentsCount = Number(countRow?.total || 0);
+        if (await hasColumn(env.DB, "posts", "comments_count")) {
+          await safeRun(env.DB, `UPDATE posts SET comments_count = ?1 WHERE id = ?2`, [
+            commentsCount,
+            postId
+          ]);
+        }
+      }
+
+      return jsonOk({ ok: true, deleted: true, commentId, postId, commentsCount, comments_count: commentsCount });
+    }
+
     const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
 
     if (isCommentsRoute && request.method === "GET") {
+      const currentUser = await getCurrentUser();
       const postId = String(
         (postCommentsMatch ? decodeURIComponent(postCommentsMatch[1]) : "") ||
           url.searchParams.get("postId") ||
@@ -1641,7 +1836,19 @@ export default {
              FROM comments WHERE ${statusCond} ORDER BY rowid ASC`
           );
 
-      return jsonOk({ ok: true, comments: results });
+      const formatted = results.map((c) => {
+        const name = String(c.author_name || c.author_email || "Thành viên").trim();
+        return {
+          ...c,
+          author_name: name,
+          authorName: name,
+          author_handle: makeHandle(c.author_email || name),
+          authorAvatar: String(c.author_picture || "").trim(),
+          canDelete: canManageOwner(currentUser, c.author_email, name)
+        };
+      });
+
+      return jsonOk({ ok: true, comments: formatted });
     }
 
     if (isCommentsRoute && request.method === "POST") {
@@ -1649,7 +1856,7 @@ export default {
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi bình luận.", 401);
       if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế bình luận.", 403);
-      if (!(await checkRateLimit("comment", userKey, 30))) {
+      if (!(await checkRateLimit("comment", userKey, 40))) {
         return jsonErr("Bạn bình luận quá nhanh, vui lòng thử lại sau 1 phút.", 429);
       }
 
@@ -1687,8 +1894,12 @@ export default {
         post_id: postId,
         content,
         author_name: authorName,
+        authorName,
+        author_handle: makeHandle(user.email || authorName),
         author_email: user.email || "",
         author_picture: authorPicture,
+        authorAvatar: authorPicture,
+        canDelete: true,
         created_at: new Date().toISOString()
       };
 
@@ -1866,14 +2077,18 @@ export default {
         const key = String(a.author_email || a.author_name || "").trim().toLowerCase();
         if (!key) continue;
         const displayName = String(a.author_name || a.author_email || "Thành viên").trim();
+        const handle = makeHandle(a.author_email || displayName);
         userMap.set(key, {
           id: a.author_email || key,
           email: a.author_email || "",
           name: displayName,
           displayName,
+          username: handle,
+          handle,
           bio: "",
           picture: a.author_picture || "",
           avatar: a.author_picture || "",
+          avatar_url: a.author_picture || "",
           postsCount: Number(a.posts_count || 0),
           isFollowing: followingSet.has(key)
         });
@@ -1885,14 +2100,18 @@ export default {
         const prev = userMap.get(key) || { postsCount: 0 };
         const displayName = String(p.name || p.email || prev.name || "Thành viên").trim();
         const pic = String(p.picture || prev.picture || "").trim();
+        const handle = makeHandle(p.email || displayName);
         userMap.set(key, {
           id: p.email || p.user_key || key,
           email: p.email || prev.email || "",
           name: displayName,
           displayName,
+          username: handle,
+          handle,
           bio: p.bio || "",
           picture: pic,
           avatar: pic,
+          avatar_url: pic,
           postsCount: prev.postsCount,
           isFollowing: followingSet.has(key)
         });
@@ -2032,7 +2251,7 @@ export default {
       const myKey = getUserKey(currentUser);
       if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để nhắn tin.", 401);
       if (await isUserBlocked(myKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế nhắn tin.", 403);
-      if (!(await checkRateLimit("message", myKey, 40))) {
+      if (!(await checkRateLimit("message", myKey, 50))) {
         return jsonErr("Bạn gửi tin nhắn quá nhanh, vui lòng thử lại sau 1 phút.", 429);
       }
 
@@ -2212,7 +2431,11 @@ export default {
       return jsonOk({ ok: true, userKey: targetKey, blocked: blocked === 1 });
     }
 
-    const assetRes = await env.ASSETS.fetch(request);
-    return withCors(assetRes);
+    if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+      const assetRes = await env.ASSETS.fetch(request);
+      return withCors(assetRes);
+    }
+
+    return jsonErr("Không tìm thấy đường dẫn.", 404);
   }
 };
