@@ -193,7 +193,7 @@ export default {
       return Response.json({ authenticated: Boolean(user), user });
     }
 
-    // 4. Upload ảnh (hỗ trợ FormData hoặc base64 data URL)
+    // 4. Upload ảnh (tự nhận mọi field file trong FormData hoặc base64)
     const isUploadRoute =
       url.pathname === "/api/upload" ||
       url.pathname === "/api/media" ||
@@ -214,19 +214,25 @@ export default {
 
         if (contentType.includes("multipart/form-data")) {
           const formData = await request.formData();
-          const file =
-            formData.get("file") ||
-            formData.get("image") ||
-            formData.get("photo") ||
-            formData.get("media");
+          let file = null;
 
-          if (!file || typeof file.arrayBuffer !== "function") {
-            return Response.json({ error: "Không tìm thấy tệp ảnh tải lên." }, { status: 400 });
+          for (const [, value] of formData.entries()) {
+            if (value && typeof value.arrayBuffer === "function") {
+              file = value;
+              break;
+            }
+          }
+
+          if (!file) {
+            return Response.json(
+              { error: "Không tìm thấy tệp ảnh trong dữ liệu gửi lên." },
+              { status: 400 }
+            );
           }
 
           if (file.size > 2 * 1024 * 1024) {
             return Response.json(
-              { error: "Ảnh tải lên tối đa 2MB để lưu trực tiếp trên hệ thống." },
+              { error: "Ảnh tải lên tối đa 2MB." },
               { status: 400 }
             );
           }
@@ -364,7 +370,54 @@ export default {
       return enriched;
     };
 
-    // 5. Lấy danh sách bài viết hoặc bài viết đã lưu
+    // 5. Trang cá nhân của mình hoặc người khác (/api/profile, /api/users/:id/profile, /api/users/:id)
+    const userProfileMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/profile)?$/);
+    if (
+      (url.pathname === "/api/profile" || url.pathname === "/api/me/profile" || userProfileMatch) &&
+      request.method === "GET"
+    ) {
+      const currentUser = getCurrentUser();
+      const targetIdentifier = decodeURIComponent(
+        (userProfileMatch?.[1] || url.searchParams.get("user") || url.searchParams.get("email") || "").trim()
+      ).toLowerCase();
+
+      try {
+        const allPosts = await loadEnrichedPosts(false);
+        const matchingPosts = targetIdentifier
+          ? allPosts.filter(
+              (p) =>
+                (p.author_email || "").toLowerCase() === targetIdentifier ||
+                (p.author_name || "").toLowerCase() === targetIdentifier ||
+                (p.author_email || "").toLowerCase().split("@")[0] === targetIdentifier
+            )
+          : currentUser
+          ? allPosts.filter(
+              (p) =>
+                (p.author_email || "").toLowerCase() === (currentUser.email || "").toLowerCase()
+            )
+          : allPosts;
+
+        const samplePost = matchingPosts[0] || null;
+        const profile = {
+          id: samplePost?.author_email || currentUser?.id || targetIdentifier || "member",
+          name: samplePost?.author_name || currentUser?.name || targetIdentifier || "Thành viên",
+          email: samplePost?.author_email || currentUser?.email || "",
+          picture: samplePost?.author_picture || currentUser?.picture || "",
+          postsCount: matchingPosts.length
+        };
+
+        return Response.json({
+          ok: true,
+          profile,
+          user: profile,
+          posts: matchingPosts
+        });
+      } catch (err) {
+        return Response.json({ error: String(err), posts: [] }, { status: 500 });
+      }
+    }
+
+    // 6. Lấy danh sách bài viết hoặc bài viết đã lưu
     if (
       (url.pathname === "/api/posts" ||
         url.pathname === "/api/bookmarks" ||
@@ -385,7 +438,7 @@ export default {
       }
     }
 
-    // 6. Tạo bài viết mới (hỗ trợ kèm ảnh)
+    // 7. Tạo bài viết mới (hỗ trợ kèm ảnh)
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = getCurrentUser();
       if (!user) {
@@ -467,7 +520,7 @@ export default {
       return Response.json({ ok: true, post }, { status: 201 });
     }
 
-    // 7. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
+    // 8. Xử lý cử chỉ Like / Repost / Bookmark cho bài viết
     const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark)$/);
     const isGenericReaction = url.pathname === "/api/reactions" || url.pathname === "/api/posts/react";
 
@@ -572,7 +625,7 @@ export default {
       }
     }
 
-    // 8. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
+    // 9. Lấy và đăng bình luận cho bài viết + tự cập nhật số bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
 
