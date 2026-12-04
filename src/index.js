@@ -10,6 +10,7 @@ export default {
           ? `${env.GOOGLE_CLIENT_ID.slice(0, 15)}...${env.GOOGLE_CLIENT_ID.slice(-28)}`
           : null,
         hasClientSecret: Boolean(env.GOOGLE_CLIENT_SECRET),
+        hasDB: Boolean(env.DB),
         origin: url.origin
       });
     }
@@ -106,25 +107,116 @@ export default {
       });
     }
 
-    // 3. Kiểm tra trạng thái đăng nhập hiện tại
-    if (url.pathname === "/api/auth/me") {
+    // Helper đọc user từ cookie
+    const getCurrentUser = () => {
       const cookieHeader = request.headers.get("Cookie") || "";
       const match = cookieHeader.match(/(?:^|;\s*)nsdn_session=([^;]+)/);
-
-      if (!match) {
-        return Response.json({ authenticated: false, user: null });
-      }
-
+      if (!match) return null;
       try {
-        const user = JSON.parse(decodeURIComponent(escape(atob(match[1]))));
-        return Response.json({ authenticated: true, user });
+        return JSON.parse(decodeURIComponent(escape(atob(match[1]))));
       } catch {
-        return Response.json({ authenticated: false, user: null });
+        return null;
       }
+    };
+
+    // 3. Kiểm tra trạng thái đăng nhập hiện tại
+    if (url.pathname === "/api/auth/me") {
+      const user = getCurrentUser();
+      return Response.json({ authenticated: Boolean(user), user });
     }
 
+    // 4. Lấy danh sách bài viết và tạo bài viết mới
     if (url.pathname === "/api/posts" && request.method === "GET") {
+      if (env.DB) {
+        try {
+          await env.DB.prepare(
+            `CREATE TABLE IF NOT EXISTS posts (
+              id TEXT PRIMARY KEY,
+              content TEXT NOT NULL,
+              author_name TEXT,
+              author_email TEXT,
+              author_picture TEXT,
+              created_at TEXT NOT NULL
+            )`
+          ).run();
+
+          const { results } = await env.DB.prepare(
+            "SELECT id, content, author_name, author_email, author_picture, created_at FROM posts ORDER BY created_at DESC"
+          ).all();
+
+          return Response.json({ posts: results || [] });
+        } catch (err) {
+          return Response.json({ posts: [], error: String(err) }, { status: 500 });
+        }
+      }
       return Response.json({ posts: [] });
+    }
+
+    if (url.pathname === "/api/posts" && request.method === "POST") {
+      const user = getCurrentUser();
+      if (!user) {
+        return Response.json(
+          { error: "Bạn cần đăng nhập Google trước khi đăng bài." },
+          { status: 401 }
+        );
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Dữ liệu gửi lên không hợp lệ." }, { status: 400 });
+      }
+
+      const content = (body.content || body.text || body.body || "").trim();
+      if (!content) {
+        return Response.json({ error: "Nội dung bài viết không được để trống." }, { status: 400 });
+      }
+
+      const post = {
+        id: crypto.randomUUID(),
+        content,
+        author_name: user.name || "Thành viên",
+        author_email: user.email || "",
+        author_picture: user.picture || "",
+        created_at: new Date().toISOString()
+      };
+
+      if (env.DB) {
+        try {
+          await env.DB.prepare(
+            `CREATE TABLE IF NOT EXISTS posts (
+              id TEXT PRIMARY KEY,
+              content TEXT NOT NULL,
+              author_name TEXT,
+              author_email TEXT,
+              author_picture TEXT,
+              created_at TEXT NOT NULL
+            )`
+          ).run();
+
+          await env.DB.prepare(
+            `INSERT INTO posts (id, content, author_name, author_email, author_picture, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+          )
+            .bind(
+              post.id,
+              post.content,
+              post.author_name,
+              post.author_email,
+              post.author_picture,
+              post.created_at
+            )
+            .run();
+        } catch (err) {
+          return Response.json(
+            { error: `Lỗi lưu bài vào database D1: ${String(err)}` },
+            { status: 500 }
+          );
+        }
+      }
+
+      return Response.json({ ok: true, post }, { status: 201 });
     }
 
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
