@@ -3,7 +3,6 @@ export default {
     const url = new URL(request.url);
     const bucket = env.MEDIA || env.BUCKET || env.R2 || null;
 
-    // Cho phép CORS gọn gàng nếu gọi từ cùng origin hoặc trình duyệt
     const origin = request.headers.get("Origin") || url.origin;
     const corsHeaders = {
       "Access-Control-Allow-Origin": origin,
@@ -43,7 +42,6 @@ export default {
     const jsonErr = (message, status = 400, extra = {}) =>
       jsonOk({ ok: false, error: message, message, ...extra }, status);
 
-    // Chuyển đổi chuỗi UTF-8 <-> Base64URL an toàn
     const toBase64Url = (str) => {
       const bytes = new TextEncoder().encode(str);
       let bin = "";
@@ -134,12 +132,16 @@ export default {
         const parsed = JSON.parse(fromBase64Url(payloadB64));
         if (!parsed || (!parsed.email && !parsed.name && !parsed.id)) return null;
         if (parsed.exp && Number(parsed.exp) < Date.now()) return null;
+        const email = String(parsed.email || "").trim();
+        const displayName = String(parsed.name || email || parsed.id || "Thành viên").trim();
         return {
           ...parsed,
-          id: String(parsed.id || parsed.email || "me"),
-          email: String(parsed.email || "").trim(),
-          name: String(parsed.name || "Thành viên").trim(),
+          id: String(parsed.id || email || "me"),
+          email,
+          name: displayName,
+          displayName,
           picture: String(parsed.picture || "").trim(),
+          avatar: String(parsed.picture || parsed.avatar || "").trim(),
           bio: String(parsed.bio || "")
         };
       } catch {
@@ -161,7 +163,7 @@ export default {
       try {
         const info = await db.prepare(`PRAGMA table_info(${tableName})`).all();
         const cols = new Set((info.results || []).map((c) => String(c.name)));
-        colCache.set(cacheKey, cols);
+        if (cols.size > 0) colCache.set(cacheKey, cols);
         return cols;
       } catch {
         return new Set();
@@ -186,6 +188,38 @@ export default {
       }
     };
 
+    const safeAll = async (db, sql, params = []) => {
+      if (!db) return [];
+      try {
+        const stmt = params.length ? db.prepare(sql).bind(...params) : db.prepare(sql);
+        const res = await stmt.all();
+        return res?.results || [];
+      } catch {
+        return [];
+      }
+    };
+
+    const safeFirst = async (db, sql, params = []) => {
+      if (!db) return null;
+      try {
+        const stmt = params.length ? db.prepare(sql).bind(...params) : db.prepare(sql);
+        return (await stmt.first()) || null;
+      } catch {
+        return null;
+      }
+    };
+
+    const safeRun = async (db, sql, params = []) => {
+      if (!db) return false;
+      try {
+        const stmt = params.length ? db.prepare(sql).bind(...params) : db.prepare(sql);
+        await stmt.run();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     const getClientIp = () =>
       request.headers.get("CF-Connecting-IP") ||
       request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
@@ -201,7 +235,6 @@ export default {
       return envAdmins.includes(emailLower);
     };
 
-    // Bộ lọc nội dung cơ bản chống spam/từ khóa nhạy cảm rõ ràng
     const checkContentModeration = (text) => {
       const clean = String(text || "").trim();
       if (!clean) return { status: "approved", reason: "" };
@@ -237,154 +270,115 @@ export default {
       return { status: "approved", reason: "" };
     };
 
-    // Khởi tạo bảng D1 có cache trong vòng đời isolate để chạy nhanh
     const globalCache = globalThis.__nsdnSchemaReady || (globalThis.__nsdnSchemaReady = new Set());
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v2")) return;
+      if (!db || globalCache.has("v3")) return;
 
-      await db.batch([
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS posts (
-            id TEXT PRIMARY KEY,
-            content TEXT NOT NULL DEFAULT '',
-            image_url TEXT DEFAULT '',
-            author_name TEXT DEFAULT '',
-            author_email TEXT DEFAULT '',
-            author_picture TEXT DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT '',
-            likes_count INTEGER NOT NULL DEFAULT 0,
-            reposts_count INTEGER NOT NULL DEFAULT 0,
-            comments_count INTEGER NOT NULL DEFAULT 0,
-            poll_question TEXT DEFAULT '',
-            poll_options_json TEXT DEFAULT '[]',
-            status TEXT NOT NULL DEFAULT 'approved',
-            moderation_reason TEXT DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_author_email ON posts(author_email)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at)`),
+      const createStatements = [
+        `CREATE TABLE IF NOT EXISTS posts (
+          id TEXT PRIMARY KEY,
+          content TEXT NOT NULL DEFAULT '',
+          image_url TEXT DEFAULT '',
+          author_name TEXT DEFAULT '',
+          author_email TEXT DEFAULT '',
+          author_picture TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          likes_count INTEGER NOT NULL DEFAULT 0,
+          reposts_count INTEGER NOT NULL DEFAULT 0,
+          comments_count INTEGER NOT NULL DEFAULT 0,
+          poll_question TEXT DEFAULT '',
+          poll_options_json TEXT DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'approved',
+          moderation_reason TEXT DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS poll_votes (
+          id TEXT PRIMARY KEY,
+          post_id TEXT NOT NULL,
+          user_key TEXT NOT NULL,
+          option_index INTEGER NOT NULL,
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS comments (
+          id TEXT PRIMARY KEY,
+          post_id TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          author_name TEXT DEFAULT '',
+          author_email TEXT DEFAULT '',
+          author_picture TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'approved'
+        )`,
+        `CREATE TABLE IF NOT EXISTS post_reactions (
+          id TEXT PRIMARY KEY,
+          post_id TEXT NOT NULL,
+          user_key TEXT NOT NULL,
+          reaction_type TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS user_profiles (
+          user_key TEXT PRIMARY KEY,
+          email TEXT DEFAULT '',
+          name TEXT DEFAULT '',
+          bio TEXT DEFAULT '',
+          picture TEXT DEFAULT '',
+          blocked INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS user_follows (
+          id TEXT PRIMARY KEY,
+          follower_key TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS media_assets (
+          media_key TEXT PRIMARY KEY,
+          mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+          base64_data TEXT NOT NULL,
+          owner_key TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          recipient_key TEXT NOT NULL,
+          actor_name TEXT DEFAULT '',
+          actor_email TEXT DEFAULT '',
+          actor_picture TEXT DEFAULT '',
+          type TEXT NOT NULL DEFAULT 'info',
+          message TEXT NOT NULL DEFAULT '',
+          target_id TEXT DEFAULT '',
+          is_read INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS direct_messages (
+          id TEXT PRIMARY KEY,
+          sender_key TEXT NOT NULL,
+          recipient_key TEXT NOT NULL,
+          sender_name TEXT DEFAULT '',
+          sender_picture TEXT DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS content_reports (
+          id TEXT PRIMARY KEY,
+          reporter_key TEXT NOT NULL,
+          target_type TEXT NOT NULL DEFAULT 'post',
+          target_id TEXT NOT NULL DEFAULT '',
+          reason TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open',
+          created_at TEXT NOT NULL DEFAULT ''
+        )`,
+        `CREATE TABLE IF NOT EXISTS rate_limits (
+          rate_key TEXT PRIMARY KEY,
+          window_start INTEGER NOT NULL DEFAULT 0,
+          hit_count INTEGER NOT NULL DEFAULT 0
+        )`
+      ];
 
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS poll_votes (
-            id TEXT PRIMARY KEY,
-            post_id TEXT NOT NULL,
-            user_key TEXT NOT NULL,
-            option_index INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_poll_votes_post ON poll_votes(post_id)`),
+      for (const sql of createStatements) {
+        await safeRun(db, sql);
+      }
 
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS comments (
-            id TEXT PRIMARY KEY,
-            post_id TEXT NOT NULL DEFAULT '',
-            content TEXT NOT NULL DEFAULT '',
-            author_name TEXT DEFAULT '',
-            author_email TEXT DEFAULT '',
-            author_picture TEXT DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'approved'
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id)`),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS post_reactions (
-            id TEXT PRIMARY KEY,
-            post_id TEXT NOT NULL,
-            user_key TEXT NOT NULL,
-            reaction_type TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_reactions_post ON post_reactions(post_id, reaction_type)`),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS user_profiles (
-            user_key TEXT PRIMARY KEY,
-            email TEXT DEFAULT '',
-            name TEXT DEFAULT '',
-            bio TEXT DEFAULT '',
-            picture TEXT DEFAULT '',
-            blocked INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_profiles_email ON user_profiles(email)`),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS user_follows (
-            id TEXT PRIMARY KEY,
-            follower_key TEXT NOT NULL,
-            target_key TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_follows_follower ON user_follows(follower_key)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_follows_target ON user_follows(target_key)`),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS media_assets (
-            media_key TEXT PRIMARY KEY,
-            mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
-            base64_data TEXT NOT NULL,
-            owner_key TEXT DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_key)`),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS notifications (
-            id TEXT PRIMARY KEY,
-            recipient_key TEXT NOT NULL,
-            actor_name TEXT DEFAULT '',
-            actor_email TEXT DEFAULT '',
-            actor_picture TEXT DEFAULT '',
-            type TEXT NOT NULL DEFAULT 'info',
-            message TEXT NOT NULL DEFAULT '',
-            target_id TEXT DEFAULT '',
-            is_read INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS direct_messages (
-            id TEXT PRIMARY KEY,
-            sender_key TEXT NOT NULL,
-            recipient_key TEXT NOT NULL,
-            sender_name TEXT DEFAULT '',
-            sender_picture TEXT DEFAULT '',
-            content TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS content_reports (
-            id TEXT PRIMARY KEY,
-            reporter_key TEXT NOT NULL,
-            target_type TEXT NOT NULL DEFAULT 'post',
-            target_id TEXT NOT NULL DEFAULT '',
-            reason TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'open',
-            created_at TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS rate_limits (
-            rate_key TEXT PRIMARY KEY,
-            window_start INTEGER NOT NULL DEFAULT 0,
-            hit_count INTEGER NOT NULL DEFAULT 0
-          )`
-        )
-      ]);
-
-      // Đồng bộ cột an toàn cho các bảng hiện có
       await ensureColumn(db, "posts", "image_url", "TEXT DEFAULT ''");
       await ensureColumn(db, "posts", "likes_count", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "posts", "reposts_count", "INTEGER NOT NULL DEFAULT 0");
@@ -400,10 +394,9 @@ export default {
       await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
 
-      globalCache.add("v2");
+      globalCache.add("v3");
     };
 
-    // Chống spam theo chu kỳ 60 giây trên D1
     const checkRateLimit = async (actionName, userKey, maxHits = 25) => {
       if (!env.DB) return true;
       await ensureSchema(env.DB);
@@ -412,48 +405,46 @@ export default {
       const nowSec = Math.floor(Date.now() / 1000);
       const windowSec = 60;
 
-      const row = await env.DB.prepare(
-        `SELECT window_start, hit_count FROM rate_limits WHERE rate_key = ?1 LIMIT 1`
-      )
-        .bind(rateKey)
-        .first();
+      const row = await safeFirst(
+        env.DB,
+        `SELECT window_start, hit_count FROM rate_limits WHERE rate_key = ?1 LIMIT 1`,
+        [rateKey]
+      );
 
       if (!row || nowSec - Number(row.window_start || 0) >= windowSec) {
-        await env.DB.prepare(
+        await safeRun(
+          env.DB,
           `INSERT INTO rate_limits (rate_key, window_start, hit_count) VALUES (?1, ?2, 1)
-           ON CONFLICT(rate_key) DO UPDATE SET window_start = excluded.window_start, hit_count = 1`
-        )
-          .bind(rateKey, nowSec)
-          .run();
+           ON CONFLICT(rate_key) DO UPDATE SET window_start = excluded.window_start, hit_count = 1`,
+          [rateKey, nowSec]
+        );
         return true;
       }
 
       const nextCount = Number(row.hit_count || 0) + 1;
       if (nextCount > maxHits) return false;
 
-      await env.DB.prepare(`UPDATE rate_limits SET hit_count = ?1 WHERE rate_key = ?2`)
-        .bind(nextCount, rateKey)
-        .run();
+      await safeRun(env.DB, `UPDATE rate_limits SET hit_count = ?1 WHERE rate_key = ?2`, [
+        nextCount,
+        rateKey
+      ]);
       return true;
     };
 
     const isUserBlocked = async (userKey) => {
       if (!env.DB || !userKey) return false;
       await ensureSchema(env.DB);
-      const hasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
-      if (!hasBlocked) return false;
-      const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
-      const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
+      if (!(await hasColumn(env.DB, "user_profiles", "blocked"))) return false;
       const conds = [];
-      if (hasUserKey) conds.push("LOWER(user_key) = ?1");
-      if (hasEmail) conds.push("LOWER(email) = ?1");
+      if (await hasColumn(env.DB, "user_profiles", "user_key")) conds.push("LOWER(user_key) = ?1");
+      if (await hasColumn(env.DB, "user_profiles", "email")) conds.push("LOWER(email) = ?1");
       if (!conds.length) return false;
 
-      const row = await env.DB.prepare(
-        `SELECT blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`
-      )
-        .bind(userKey.toLowerCase())
-        .first();
+      const row = await safeFirst(
+        env.DB,
+        `SELECT blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
+        [userKey.toLowerCase()]
+      );
       return Number(row?.blocked || 0) === 1;
     };
 
@@ -462,28 +453,26 @@ export default {
       const actorKey = getUserKey(actor);
       if (actorKey && actorKey === recipientKey.toLowerCase()) return;
       await ensureSchema(env.DB);
-      const hasRecKey = await hasColumn(env.DB, "notifications", "recipient_key");
-      if (!hasRecKey) return;
+      if (!(await hasColumn(env.DB, "notifications", "recipient_key"))) return;
 
-      await env.DB.prepare(
+      await safeRun(
+        env.DB,
         `INSERT INTO notifications (id, recipient_key, actor_name, actor_email, actor_picture, type, message, target_id, is_read, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)`
-      )
-        .bind(
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)`,
+        [
           crypto.randomUUID(),
           recipientKey.toLowerCase(),
-          actor?.name || "Thành viên",
+          actor?.name || actor?.email || "Thành viên",
           actor?.email || "",
           actor?.picture || "",
           type,
           message,
           targetId,
           new Date().toISOString()
-        )
-        .run();
+        ]
+      );
     };
 
-    // Route kiểm tra trạng thái hệ thống
     if (url.pathname === "/debug-oauth") {
       return jsonOk({
         ok: true,
@@ -520,7 +509,7 @@ export default {
       return withCors(Response.redirect(googleAuthUrl.toString(), 302));
     }
 
-    // 2. Nhận mã code từ Google trả về sau khi chọn tài khoản
+    // 2. Nhận mã code từ Google trả về: tài khoản mới dùng Gmail làm tên và logo Google làm ảnh đại diện
     if (url.pathname === "/auth/google/callback") {
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
@@ -570,35 +559,52 @@ export default {
       });
       const googleUser = await userRes.json();
 
+      const email = String(googleUser.email || "").trim();
+      const googlePicture = String(googleUser.picture || "").trim();
+      const uKey = String(email || googleUser.id || "me").trim().toLowerCase();
+
+      let resolvedName = email || googleUser.name || "Thành viên";
+      let resolvedPicture = googlePicture;
+      let resolvedBio = "";
+
+      if (env.DB && uKey) {
+        await ensureSchema(env.DB);
+        const existingProfile = await safeFirst(
+          env.DB,
+          `SELECT name, bio, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+          [uKey]
+        );
+
+        if (existingProfile) {
+          resolvedName = String(existingProfile.name || email || "Thành viên").trim();
+          resolvedPicture = String(existingProfile.picture || googlePicture || "").trim();
+          resolvedBio = String(existingProfile.bio || "");
+        } else if (await hasColumn(env.DB, "user_profiles", "user_key")) {
+          // Tài khoản mới tạo: tên mặc định là Gmail, logo mặc định là ảnh tài khoản Google
+          resolvedName = email || googleUser.name || "Thành viên";
+          resolvedPicture = googlePicture;
+          await safeRun(
+            env.DB,
+            `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
+             VALUES (?1, ?2, ?3, '', ?4, 0, ?5)
+             ON CONFLICT(user_key) DO NOTHING`,
+            [uKey, email, resolvedName, resolvedPicture, new Date().toISOString()]
+          );
+        }
+      }
+
       const sessionObj = {
-        id: googleUser.id || googleUser.email || "me",
-        email: googleUser.email || "",
-        name: googleUser.name || "Thành viên",
-        picture: googleUser.picture || "",
-        bio: "",
+        id: googleUser.id || email || "me",
+        email,
+        name: resolvedName,
+        displayName: resolvedName,
+        picture: resolvedPicture,
+        avatar: resolvedPicture,
+        bio: resolvedBio,
         exp: Date.now() + 7 * 24 * 60 * 60 * 1000
       };
 
       const cookieStr = await buildSessionCookie(sessionObj);
-
-      if (env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          const uKey = getUserKey(sessionObj);
-          if (uKey && (await hasColumn(env.DB, "user_profiles", "user_key"))) {
-            await env.DB.prepare(
-              `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
-               VALUES (?1, ?2, ?3, '', ?4, 0, ?5)
-               ON CONFLICT(user_key) DO UPDATE SET
-                 email = COALESCE(NULLIF(excluded.email, ''), user_profiles.email),
-                 picture = COALESCE(NULLIF(user_profiles.picture, ''), excluded.picture),
-                 updated_at = excluded.updated_at`
-            )
-              .bind(uKey, sessionObj.email, sessionObj.name, sessionObj.picture, new Date().toISOString())
-              .run();
-          }
-        } catch {}
-      }
 
       return withCors(
         new Response(null, {
@@ -611,7 +617,6 @@ export default {
       );
     }
 
-    // Đăng xuất
     if (
       (url.pathname === "/auth/logout" || url.pathname === "/api/auth/logout") &&
       (request.method === "POST" || request.method === "GET")
@@ -623,7 +628,7 @@ export default {
       );
     }
 
-    // 3. Phục vụ ảnh từ kho tách riêng (R2 hoặc bảng media_assets)
+    // 3. Phục vụ ảnh từ R2 hoặc media_assets
     const mediaMatch = url.pathname.match(/^\/(?:api\/)?media\/([a-zA-Z0-9._-]+)$/);
     if (mediaMatch && request.method === "GET") {
       const mediaKey = mediaMatch[1];
@@ -638,36 +643,29 @@ export default {
       }
 
       if (env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          const row = await env.DB.prepare(
-            `SELECT mime_type, base64_data FROM media_assets WHERE media_key = ?1 LIMIT 1`
-          )
-            .bind(mediaKey)
-            .first();
-
-          if (!row?.base64_data) {
-            return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
-          }
-
-          const binary = atob(row.base64_data);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i += 1) {
-            bytes[i] = binary.charCodeAt(i);
-          }
-
-          return withCors(
-            new Response(bytes, {
-              status: 200,
-              headers: {
-                "Content-Type": row.mime_type || "image/jpeg",
-                "Cache-Control": "public, max-age=86400"
-              }
-            })
-          );
-        } catch (err) {
-          return withCors(new Response(`Lỗi đọc ảnh: ${String(err)}`, { status: 500 }));
+        await ensureSchema(env.DB);
+        const row = await safeFirst(
+          env.DB,
+          `SELECT mime_type, base64_data FROM media_assets WHERE media_key = ?1 LIMIT 1`,
+          [mediaKey]
+        );
+        if (!row?.base64_data) {
+          return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
         }
+        const binary = atob(row.base64_data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return withCors(
+          new Response(bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": row.mime_type || "image/jpeg",
+              "Cache-Control": "public, max-age=86400"
+            }
+          })
+        );
       }
 
       return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
@@ -679,46 +677,51 @@ export default {
       if (!user) return jsonOk({ authenticated: false, user: null });
 
       const userKey = getUserKey(user);
+      const fallbackName = user.email || user.name || "Thành viên";
       let mergedUser = {
         ...user,
+        name: fallbackName,
+        displayName: fallbackName,
         bio: user.bio || "",
+        picture: user.picture || "",
         avatar: user.picture || "",
         isAdmin: isAdminUser(user)
       };
 
       if (env.DB && userKey) {
-        try {
-          await ensureSchema(env.DB);
-          const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
-          const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
-          const conds = [];
-          if (hasUserKey) conds.push("LOWER(user_key) = ?1");
-          if (hasEmail) conds.push("LOWER(email) = ?1");
+        await ensureSchema(env.DB);
+        const hasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
+        const conds = [];
+        if (await hasColumn(env.DB, "user_profiles", "user_key")) conds.push("LOWER(user_key) = ?1");
+        if (await hasColumn(env.DB, "user_profiles", "email")) conds.push("LOWER(email) = ?1");
 
-          if (conds.length) {
-            const saved = await env.DB.prepare(
-              `SELECT name, bio, picture, COALESCE(blocked, 0) AS blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`
-            )
-              .bind(userKey)
-              .first();
-            if (saved) {
-              mergedUser = {
-                ...mergedUser,
-                name: saved.name || mergedUser.name,
-                bio: saved.bio ?? mergedUser.bio,
-                picture: saved.picture || mergedUser.picture,
-                avatar: saved.picture || mergedUser.picture,
-                blocked: Number(saved.blocked || 0) === 1
-              };
-            }
+        if (conds.length) {
+          const saved = await safeFirst(
+            env.DB,
+            `SELECT name, bio, picture, ${hasBlocked ? "COALESCE(blocked, 0)" : "0"} AS blocked
+             FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
+            [userKey]
+          );
+          if (saved) {
+            const finalName = String(saved.name || mergedUser.name || user.email || "Thành viên").trim();
+            const finalPic = String(saved.picture || mergedUser.picture || "").trim();
+            mergedUser = {
+              ...mergedUser,
+              name: finalName,
+              displayName: finalName,
+              bio: saved.bio ?? mergedUser.bio,
+              picture: finalPic,
+              avatar: finalPic,
+              blocked: Number(saved.blocked || 0) === 1
+            };
           }
-        } catch {}
+        }
       }
 
       return jsonOk({ authenticated: true, user: mergedUser });
     }
 
-    // 5. Upload ảnh vào kho tách riêng (ưu tiên R2, dự phòng media_assets)
+    // 5. Upload ảnh
     const isUploadRoute =
       url.pathname === "/api/upload" ||
       url.pathname === "/api/media" ||
@@ -795,12 +798,12 @@ export default {
           for (let i = 0; i < bytes.length; i += 1) {
             binary += String.fromCharCode(bytes[i]);
           }
-          await env.DB.prepare(
+          await safeRun(
+            env.DB,
             `INSERT INTO media_assets (media_key, mime_type, base64_data, owner_key, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)`
-          )
-            .bind(mediaKey, mimeType, btoa(binary), userKey, new Date().toISOString())
-            .run();
+             VALUES (?1, ?2, ?3, ?4, ?5)`,
+            [mediaKey, mimeType, btoa(binary), userKey, new Date().toISOString()]
+          );
         } else {
           return jsonErr("Chưa cấu hình kho lưu trữ ảnh.", 500);
         }
@@ -819,7 +822,7 @@ export default {
       }
     }
 
-    // Helper nạp bài viết kèm counts, reaction và thông tin poll
+    // Helper nạp bài viết an toàn
     const loadEnrichedPosts = async ({ onlyBookmarked = false, includeHidden = false } = {}) => {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
@@ -832,6 +835,9 @@ export default {
       const postHasPollQ = await hasColumn(env.DB, "posts", "poll_question");
       const postHasPollOpts = await hasColumn(env.DB, "posts", "poll_options_json");
       const postHasImg = await hasColumn(env.DB, "posts", "image_url");
+      const postHasLikes = await hasColumn(env.DB, "posts", "likes_count");
+      const postHasReposts = await hasColumn(env.DB, "posts", "reposts_count");
+      const postHasComments = await hasColumn(env.DB, "posts", "comments_count");
 
       const whereClause =
         !includeHidden && postHasStatus
@@ -842,30 +848,32 @@ export default {
         "id",
         "content",
         postHasImg ? "COALESCE(image_url, '') AS image_url" : "'' AS image_url",
-        "author_name",
-        "author_email",
-        "author_picture",
-        "created_at",
-        "COALESCE(likes_count, 0) AS likes_count",
-        "COALESCE(reposts_count, 0) AS reposts_count",
-        "COALESCE(comments_count, 0) AS comments_count",
+        "COALESCE(author_name, author_email, 'Thành viên') AS author_name",
+        "COALESCE(author_email, '') AS author_email",
+        "COALESCE(author_picture, '') AS author_picture",
+        "COALESCE(created_at, '') AS created_at",
+        postHasLikes ? "COALESCE(likes_count, 0) AS likes_count" : "0 AS likes_count",
+        postHasReposts ? "COALESCE(reposts_count, 0) AS reposts_count" : "0 AS reposts_count",
+        postHasComments ? "COALESCE(comments_count, 0) AS comments_count" : "0 AS comments_count",
         postHasPollQ ? "COALESCE(poll_question, '') AS poll_question" : "'' AS poll_question",
         postHasPollOpts ? "COALESCE(poll_options_json, '[]') AS poll_options_json" : "'[]' AS poll_options_json",
         postHasStatus ? "COALESCE(status, 'approved') AS status" : "'approved' AS status",
         postHasModReason ? "COALESCE(moderation_reason, '') AS moderation_reason" : "'' AS moderation_reason"
       ];
 
-      const { results: rawPosts } = await env.DB.prepare(
-        `SELECT ${selectCols.join(", ")} FROM posts ${whereClause} ORDER BY created_at DESC, rowid DESC`
-      ).all();
+      const rawPosts = await safeAll(
+        env.DB,
+        `SELECT ${selectCols.join(", ")} FROM posts ${whereClause} ORDER BY rowid DESC`
+      );
 
       const commentHasStatus = await hasColumn(env.DB, "comments", "status");
       const commentWhere = commentHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
-      const { results: commentCounts } = await env.DB.prepare(
+      const commentCounts = await safeAll(
+        env.DB,
         `SELECT post_id, COUNT(*) AS total FROM comments ${commentWhere} GROUP BY post_id`
-      ).all();
+      );
       const commentCountMap = new Map(
-        (commentCounts || []).map((r) => [String(r.post_id), Number(r.total) || 0])
+        commentCounts.map((r) => [String(r.post_id), Number(r.total) || 0])
       );
 
       const reactionHasUserKey = await hasColumn(env.DB, "post_reactions", "user_key");
@@ -876,27 +884,25 @@ export default {
       const bookmarkedSet = new Set();
 
       if (reactionHasUserKey) {
-        const { results: likeCounts } = await env.DB.prepare(
+        const likeCounts = await safeAll(
+          env.DB,
           `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
-        ).all();
-        for (const r of likeCounts || []) {
-          likeCountMap.set(String(r.post_id), Number(r.total) || 0);
-        }
+        );
+        for (const r of likeCounts) likeCountMap.set(String(r.post_id), Number(r.total) || 0);
 
-        const { results: repostCounts } = await env.DB.prepare(
+        const repostCounts = await safeAll(
+          env.DB,
           `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
-        ).all();
-        for (const r of repostCounts || []) {
-          repostCountMap.set(String(r.post_id), Number(r.total) || 0);
-        }
+        );
+        for (const r of repostCounts) repostCountMap.set(String(r.post_id), Number(r.total) || 0);
 
         if (userKey) {
-          const { results: myReactions } = await env.DB.prepare(
-            `SELECT post_id, reaction_type FROM post_reactions WHERE LOWER(user_key) = ?1`
-          )
-            .bind(userKey)
-            .all();
-          for (const r of myReactions || []) {
+          const myReactions = await safeAll(
+            env.DB,
+            `SELECT post_id, reaction_type FROM post_reactions WHERE LOWER(user_key) = ?1`,
+            [userKey]
+          );
+          for (const r of myReactions) {
             const pid = String(r.post_id);
             if (r.reaction_type === "like") likedSet.add(pid);
             if (r.reaction_type === "repost") repostedSet.add(pid);
@@ -913,11 +919,11 @@ export default {
       const myPollChoiceByPost = new Map();
 
       if (pollActorCol) {
-        const { results: allPollVotes } = await env.DB.prepare(
+        const allPollVotes = await safeAll(
+          env.DB,
           `SELECT post_id, ${pollActorCol} AS actor_key, option_index FROM poll_votes`
-        ).all();
-
-        for (const v of allPollVotes || []) {
+        );
+        for (const v of allPollVotes) {
           const pid = String(v.post_id);
           const optIdx = Number(v.option_index);
           if (!pollCountsByPost.has(pid)) pollCountsByPost.set(pid, new Map());
@@ -930,7 +936,7 @@ export default {
         }
       }
 
-      const enriched = (rawPosts || []).map((p) => {
+      const enriched = rawPosts.map((p) => {
         const pid = String(p.id);
         const commentsCount = commentCountMap.has(pid)
           ? commentCountMap.get(pid)
@@ -972,9 +978,13 @@ export default {
         const reposted = repostedSet.has(pid);
         const bookmarked = bookmarkedSet.has(pid);
         const images = p.image_url ? [p.image_url] : [];
+        const authorName = String(p.author_name || p.author_email || "Thành viên").trim();
+        const authorPicture = String(p.author_picture || "").trim();
 
         return {
           ...p,
+          author_name: authorName,
+          author_picture: authorPicture,
           imageUrl: p.image_url || "",
           images,
           likes_count: likesCount,
@@ -996,7 +1006,7 @@ export default {
       return onlyBookmarked ? enriched.filter((item) => item.bookmarked) : enriched;
     };
 
-    // 6. Theo dõi / bỏ theo dõi thành viên
+    // 6. Theo dõi / bỏ theo dõi thành viên (an toàn với cả user_follows và follows)
     const followMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow$/);
     if ((followMatch || url.pathname === "/api/follow") && request.method === "POST") {
       const currentUser = await getCurrentUser();
@@ -1014,27 +1024,35 @@ export default {
       }
 
       await ensureSchema(env.DB);
-      const existing = await env.DB.prepare(
-        `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`
-      )
-        .bind(followerKey, targetKey)
-        .first();
+      const hasUF =
+        (await hasColumn(env.DB, "user_follows", "follower_key")) &&
+        (await hasColumn(env.DB, "user_follows", "target_key"));
 
       let following = false;
-      if (existing?.id) {
-        await env.DB.prepare(`DELETE FROM user_follows WHERE id = ?1`).bind(existing.id).run();
-      } else {
-        await env.DB.prepare(
-          `INSERT INTO user_follows (id, follower_key, target_key, created_at) VALUES (?1, ?2, ?3, ?4)`
-        )
-          .bind(crypto.randomUUID(), followerKey, targetKey, new Date().toISOString())
-          .run();
-        following = true;
+      if (hasUF) {
+        const existing = await safeFirst(
+          env.DB,
+          `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`,
+          [followerKey, targetKey]
+        );
+        if (existing?.id) {
+          await safeRun(env.DB, `DELETE FROM user_follows WHERE id = ?1`, [existing.id]);
+        } else {
+          await safeRun(
+            env.DB,
+            `INSERT INTO user_follows (id, follower_key, target_key, created_at) VALUES (?1, ?2, ?3, ?4)`,
+            [crypto.randomUUID(), followerKey, targetKey, new Date().toISOString()]
+          );
+          following = true;
+        }
+      }
+
+      if (following) {
         await createNotification({
           recipientKey: targetKey,
           actor: currentUser,
           type: "follow",
-          message: `${currentUser.name || "Một thành viên"} đã theo dõi bạn.`,
+          message: `${currentUser.name || currentUser.email || "Một thành viên"} đã theo dõi bạn.`,
           targetId: followerKey
         });
       }
@@ -1113,37 +1131,40 @@ export default {
           if (hasName) conds.push("LOWER(name) = ?1");
 
           if (conds.length) {
-            savedProfile = await env.DB.prepare(
-              `SELECT name, bio, picture, email, ${hasUserKey ? "user_key" : "email AS user_key"} FROM user_profiles
-               WHERE ${conds.join(" OR ")} LIMIT 1`
-            )
-              .bind(targetIdentifier.toLowerCase())
-              .first();
+            savedProfile = await safeFirst(
+              env.DB,
+              `SELECT name, bio, picture, email, ${hasUserKey ? "user_key" : "email AS user_key"}
+               FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
+              [targetIdentifier.toLowerCase()]
+            );
           }
         }
 
         const samplePost = matchingPosts[0] || null;
-        const resolvedName =
-          savedProfile?.name ||
-          (isSelf ? currentUser?.name : "") ||
-          samplePost?.author_name ||
-          targetIdentifier ||
-          "Thành viên";
-        const resolvedEmail =
+        const resolvedEmail = String(
           savedProfile?.email ||
-          (isSelf ? currentUser?.email || "" : samplePost?.author_email || "");
-        const resolvedPicture =
+            (isSelf ? currentUser?.email || "" : samplePost?.author_email || "")
+        ).trim();
+        const resolvedName = String(
+          savedProfile?.name ||
+            (isSelf ? currentUser?.name || currentUser?.email : "") ||
+            samplePost?.author_name ||
+            resolvedEmail ||
+            targetIdentifier ||
+            "Thành viên"
+        ).trim();
+        const resolvedPicture = String(
           savedProfile?.picture ||
-          (isSelf ? currentUser?.picture : "") ||
-          samplePost?.author_picture ||
-          "";
+            (isSelf ? currentUser?.picture : "") ||
+            samplePost?.author_picture ||
+            ""
+        ).trim();
 
         const isOwn = Boolean(isSelf && currentUser);
         const profile = {
           id:
-            savedProfile?.email ||
+            resolvedEmail ||
             (isOwn ? currentUser?.id || currentUser?.email : "") ||
-            samplePost?.author_email ||
             targetIdentifier ||
             "member",
           name: resolvedName,
@@ -1190,7 +1211,7 @@ export default {
       }
 
       const nextName = String(
-        body.name ?? body.displayName ?? body.display_name ?? currentUser.name ?? ""
+        body.name ?? body.displayName ?? body.display_name ?? currentUser.name ?? currentUser.email ?? ""
       ).trim();
       const nextBio = String(body.bio ?? body.description ?? "").trim();
       const nextPicture = String(
@@ -1204,32 +1225,30 @@ export default {
       const updatedAt = new Date().toISOString();
 
       if (env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          await env.DB.prepare(
-            `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
-             ON CONFLICT(user_key) DO UPDATE SET
-               name = excluded.name,
-               bio = excluded.bio,
-               picture = CASE WHEN excluded.picture != '' THEN excluded.picture ELSE user_profiles.picture END,
-               updated_at = excluded.updated_at`
-          )
-            .bind(userKey, currentUser.email || "", nextName, nextBio, nextPicture, updatedAt)
-            .run();
+        await ensureSchema(env.DB);
+        await safeRun(
+          env.DB,
+          `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
+           ON CONFLICT(user_key) DO UPDATE SET
+             name = excluded.name,
+             bio = excluded.bio,
+             picture = CASE WHEN excluded.picture != '' THEN excluded.picture ELSE user_profiles.picture END,
+             updated_at = excluded.updated_at`,
+          [userKey, currentUser.email || "", nextName, nextBio, nextPicture, updatedAt]
+        );
 
-          if (currentUser.email) {
-            await env.DB.batch([
-              env.DB.prepare(
-                `UPDATE posts SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_email) = ?3`
-              ).bind(nextName, nextPicture, currentUser.email.toLowerCase()),
-              env.DB.prepare(
-                `UPDATE comments SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_email) = ?3`
-              ).bind(nextName, nextPicture, currentUser.email.toLowerCase())
-            ]);
-          }
-        } catch (err) {
-          return jsonErr(`Lỗi lưu hồ sơ vào database D1: ${String(err)}`, 500);
+        if (currentUser.email) {
+          await safeRun(
+            env.DB,
+            `UPDATE posts SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_email) = ?3`,
+            [nextName, nextPicture, currentUser.email.toLowerCase()]
+          );
+          await safeRun(
+            env.DB,
+            `UPDATE comments SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_email) = ?3`,
+            [nextName, nextPicture, currentUser.email.toLowerCase()]
+          );
         }
       }
 
@@ -1237,6 +1256,7 @@ export default {
       const updatedUser = {
         ...currentUser,
         name: nextName,
+        displayName: nextName,
         bio: nextBio,
         picture: finalPic,
         avatar: finalPic
@@ -1252,7 +1272,7 @@ export default {
       );
     }
 
-    // 8. Lấy danh sách bài viết / bài đã lưu (hỗ trợ phân trang limit & cursor)
+    // 8. Lấy danh sách bài viết / bài đã lưu
     if (
       (url.pathname === "/api/posts" ||
         url.pathname === "/api/bookmarks" ||
@@ -1294,7 +1314,7 @@ export default {
       }
     }
 
-    // 9. Tạo bài viết mới (hỗ trợ ảnh + thăm dò ý kiến + kiểm duyệt + rate limit)
+    // 9. Tạo bài viết mới
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
@@ -1338,15 +1358,15 @@ export default {
 
       const mod = checkContentModeration(`${content} ${pollQuestion}`);
 
-      let authorName = user.name || "Thành viên";
+      let authorName = user.name || user.email || "Thành viên";
       let authorPicture = user.picture || "";
       if (env.DB && userKey) {
         await ensureSchema(env.DB);
-        const prof = await env.DB.prepare(
-          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
-        )
-          .bind(userKey)
-          .first();
+        const prof = await safeFirst(
+          env.DB,
+          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+          [userKey]
+        );
         if (prof?.name) authorName = prof.name;
         if (prof?.picture) authorPicture = prof.picture;
       }
@@ -1387,28 +1407,27 @@ export default {
       };
 
       if (env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          await env.DB.prepare(
-            `INSERT INTO posts (id, content, image_url, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count, poll_question, poll_options_json, status, moderation_reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, ?8, ?9, ?10, ?11)`
-          )
-            .bind(
-              post.id,
-              post.content,
-              post.image_url,
-              post.author_name,
-              post.author_email,
-              post.author_picture,
-              post.created_at,
-              pollQuestion,
-              JSON.stringify(pollOptions),
-              mod.status,
-              mod.reason
-            )
-            .run();
-        } catch (err) {
-          return jsonErr(`Lỗi lưu bài vào database D1: ${String(err)}`, 500);
+        await ensureSchema(env.DB);
+        const savedOk = await safeRun(
+          env.DB,
+          `INSERT INTO posts (id, content, image_url, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count, poll_question, poll_options_json, status, moderation_reason)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, ?8, ?9, ?10, ?11)`,
+          [
+            post.id,
+            post.content,
+            post.image_url,
+            post.author_name,
+            post.author_email,
+            post.author_picture,
+            post.created_at,
+            pollQuestion,
+            JSON.stringify(pollOptions),
+            mod.status,
+            mod.reason
+          ]
+        );
+        if (!savedOk) {
+          return jsonErr("Không thể lưu bài viết vào database D1.", 500);
         }
       }
 
@@ -1434,11 +1453,11 @@ export default {
       }
 
       await ensureSchema(env.DB);
-      const postRow = await env.DB.prepare(
-        `SELECT poll_options_json FROM posts WHERE id = ?1 LIMIT 1`
-      )
-        .bind(postId)
-        .first();
+      const postRow = await safeFirst(
+        env.DB,
+        `SELECT poll_options_json FROM posts WHERE id = ?1 LIMIT 1`,
+        [postId]
+      );
       if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
 
       let opts = [];
@@ -1452,26 +1471,27 @@ export default {
       const hasUserKey = await hasColumn(env.DB, "poll_votes", "user_key");
       const actorCol = hasUserKey ? "user_key" : "user_id";
 
-      const existing = await env.DB.prepare(
-        `SELECT id, option_index FROM poll_votes WHERE post_id = ?1 AND LOWER(${actorCol}) = ?2 LIMIT 1`
-      )
-        .bind(postId, userKey)
-        .first();
+      const existing = await safeFirst(
+        env.DB,
+        `SELECT id, option_index FROM poll_votes WHERE post_id = ?1 AND LOWER(${actorCol}) = ?2 LIMIT 1`,
+        [postId, userKey]
+      );
 
       if (existing?.id) {
         if (Number(existing.option_index) === optionIndex) {
-          await env.DB.prepare(`DELETE FROM poll_votes WHERE id = ?1`).bind(existing.id).run();
+          await safeRun(env.DB, `DELETE FROM poll_votes WHERE id = ?1`, [existing.id]);
         } else {
-          await env.DB.prepare(`UPDATE poll_votes SET option_index = ?1 WHERE id = ?2`)
-            .bind(optionIndex, existing.id)
-            .run();
+          await safeRun(env.DB, `UPDATE poll_votes SET option_index = ?1 WHERE id = ?2`, [
+            optionIndex,
+            existing.id
+          ]);
         }
       } else {
-        await env.DB.prepare(
-          `INSERT INTO poll_votes (id, post_id, ${actorCol}, option_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`
-        )
-          .bind(crypto.randomUUID(), postId, userKey, optionIndex, new Date().toISOString())
-          .run();
+        await safeRun(
+          env.DB,
+          `INSERT INTO poll_votes (id, post_id, ${actorCol}, option_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
+          [crypto.randomUUID(), postId, userKey, optionIndex, new Date().toISOString()]
+        );
       }
 
       const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, includeHidden: true });
@@ -1514,70 +1534,72 @@ export default {
       if (!postId || !reactionType) return jsonErr("Thiếu postId hoặc loại tương tác hợp lệ.", 400);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
-      try {
-        await ensureSchema(env.DB);
-        const existing = await env.DB.prepare(
-          `SELECT id FROM post_reactions WHERE post_id = ?1 AND LOWER(user_key) = ?2 AND reaction_type = ?3 LIMIT 1`
-        )
-          .bind(postId, userKey, reactionType)
-          .first();
-
-        let active = false;
-        if (existing?.id) {
-          await env.DB.prepare(`DELETE FROM post_reactions WHERE id = ?1`).bind(existing.id).run();
-        } else {
-          await env.DB.prepare(
-            `INSERT INTO post_reactions (id, post_id, user_key, reaction_type, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`
-          )
-            .bind(crypto.randomUUID(), postId, userKey, reactionType, new Date().toISOString())
-            .run();
-          active = true;
-        }
-
-        const countRow = await env.DB.prepare(
-          `SELECT COUNT(*) AS total FROM post_reactions WHERE post_id = ?1 AND reaction_type = ?2`
-        )
-          .bind(postId, reactionType)
-          .first();
-        const count = Number(countRow?.total || 0);
-
-        if (reactionType === "like" && (await hasColumn(env.DB, "posts", "likes_count"))) {
-          await env.DB.prepare(`UPDATE posts SET likes_count = ?1 WHERE id = ?2`).bind(count, postId).run();
-        } else if (reactionType === "repost" && (await hasColumn(env.DB, "posts", "reposts_count"))) {
-          await env.DB.prepare(`UPDATE posts SET reposts_count = ?1 WHERE id = ?2`).bind(count, postId).run();
-        }
-
-        if (active && (reactionType === "like" || reactionType === "repost")) {
-          const postOwner = await env.DB.prepare(`SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`)
-            .bind(postId)
-            .first();
-          if (postOwner?.author_email) {
-            await createNotification({
-              recipientKey: postOwner.author_email,
-              actor: user,
-              type: reactionType,
-              message:
-                reactionType === "like"
-                  ? `${user.name || "Thành viên"} đã thả tim bài viết của bạn.`
-                  : `${user.name || "Thành viên"} đã đăng lại bài viết của bạn.`,
-              targetId: postId
-            });
-          }
-        }
-
-        return jsonOk({
-          ok: true,
-          postId,
-          type: reactionType,
-          active,
-          bookmarked: reactionType === "bookmark" ? active : undefined,
-          count,
-          likes_count: reactionType === "like" ? count : undefined,
-          reposts_count: reactionType === "repost" ? count : undefined
-        });
-      } catch (err) {
-        return jsonErr(`Lỗi cập nhật tương tác: ${String(err)}`, 500);
+      await ensureSchema(env.DB);
+      if (!(await hasColumn(env.DB, "post_reactions", "user_key"))) {
+        return jsonErr("Bảng post_reactions chưa có cột user_key.", 500);
       }
+
+      const existing = await safeFirst(
+        env.DB,
+        `SELECT id FROM post_reactions WHERE post_id = ?1 AND LOWER(user_key) = ?2 AND reaction_type = ?3 LIMIT 1`,
+        [postId, userKey, reactionType]
+      );
+
+      let active = false;
+      if (existing?.id) {
+        await safeRun(env.DB, `DELETE FROM post_reactions WHERE id = ?1`, [existing.id]);
+      } else {
+        await safeRun(
+          env.DB,
+          `INSERT INTO post_reactions (id, post_id, user_key, reaction_type, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
+          [crypto.randomUUID(), postId, userKey, reactionType, new Date().toISOString()]
+        );
+        active = true;
+      }
+
+      const countRow = await safeFirst(
+        env.DB,
+        `SELECT COUNT(*) AS total FROM post_reactions WHERE post_id = ?1 AND reaction_type = ?2`,
+        [postId, reactionType]
+      );
+      const count = Number(countRow?.total || 0);
+
+      if (reactionType === "like" && (await hasColumn(env.DB, "posts", "likes_count"))) {
+        await safeRun(env.DB, `UPDATE posts SET likes_count = ?1 WHERE id = ?2`, [count, postId]);
+      } else if (reactionType === "repost" && (await hasColumn(env.DB, "posts", "reposts_count"))) {
+        await safeRun(env.DB, `UPDATE posts SET reposts_count = ?1 WHERE id = ?2`, [count, postId]);
+      }
+
+      if (active && (reactionType === "like" || reactionType === "repost")) {
+        const postOwner = await safeFirst(
+          env.DB,
+          `SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`,
+          [postId]
+        );
+        if (postOwner?.author_email) {
+          await createNotification({
+            recipientKey: postOwner.author_email,
+            actor: user,
+            type: reactionType,
+            message:
+              reactionType === "like"
+                ? `${user.name || user.email || "Thành viên"} đã thả tim bài viết của bạn.`
+                : `${user.name || user.email || "Thành viên"} đã đăng lại bài viết của bạn.`,
+            targetId: postId
+          });
+        }
+      }
+
+      return jsonOk({
+        ok: true,
+        postId,
+        type: reactionType,
+        active,
+        bookmarked: reactionType === "bookmark" ? active : undefined,
+        count,
+        likes_count: reactionType === "like" ? count : undefined,
+        reposts_count: reactionType === "repost" ? count : undefined
+      });
     }
 
     // 11. Lấy và đăng bình luận
@@ -1594,27 +1616,32 @@ export default {
 
       if (!env.DB) return jsonOk({ comments: [] });
 
-      try {
-        await ensureSchema(env.DB);
-        const commentHasStatus = await hasColumn(env.DB, "comments", "status");
-        const statusCond = commentHasStatus ? "COALESCE(status, 'approved') != 'hidden'" : "1=1";
+      await ensureSchema(env.DB);
+      const commentHasStatus = await hasColumn(env.DB, "comments", "status");
+      const statusCond = commentHasStatus ? "COALESCE(status, 'approved') != 'hidden'" : "1=1";
 
-        const { results } = postId
-          ? await env.DB.prepare(
-              `SELECT id, post_id, content, author_name, author_email, author_picture, created_at
-               FROM comments WHERE post_id = ?1 AND ${statusCond} ORDER BY rowid ASC`
-            )
-              .bind(postId)
-              .all()
-          : await env.DB.prepare(
-              `SELECT id, post_id, content, author_name, author_email, author_picture, created_at
-               FROM comments WHERE ${statusCond} ORDER BY rowid ASC`
-            ).all();
+      const results = postId
+        ? await safeAll(
+            env.DB,
+            `SELECT id, post_id, content,
+                    COALESCE(author_name, author_email, 'Thành viên') AS author_name,
+                    COALESCE(author_email, '') AS author_email,
+                    COALESCE(author_picture, '') AS author_picture,
+                    COALESCE(created_at, '') AS created_at
+             FROM comments WHERE post_id = ?1 AND ${statusCond} ORDER BY rowid ASC`,
+            [postId]
+          )
+        : await safeAll(
+            env.DB,
+            `SELECT id, post_id, content,
+                    COALESCE(author_name, author_email, 'Thành viên') AS author_name,
+                    COALESCE(author_email, '') AS author_email,
+                    COALESCE(author_picture, '') AS author_picture,
+                    COALESCE(created_at, '') AS created_at
+             FROM comments WHERE ${statusCond} ORDER BY rowid ASC`
+          );
 
-        return jsonOk({ ok: true, comments: results || [] });
-      } catch (err) {
-        return jsonErr(String(err), 500, { comments: [] });
-      }
+      return jsonOk({ ok: true, comments: results });
     }
 
     if (isCommentsRoute && request.method === "POST") {
@@ -1642,15 +1669,15 @@ export default {
       const mod = checkContentModeration(content);
       const commentStatus = mod.status === "flagged" ? "hidden" : "approved";
 
-      let authorName = user.name || "Thành viên";
+      let authorName = user.name || user.email || "Thành viên";
       let authorPicture = user.picture || "";
       if (env.DB && userKey) {
         await ensureSchema(env.DB);
-        const prof = await env.DB.prepare(
-          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
-        )
-          .bind(userKey)
-          .first();
+        const prof = await safeFirst(
+          env.DB,
+          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+          [userKey]
+        );
         if (prof?.name) authorName = prof.name;
         if (prof?.picture) authorPicture = prof.picture;
       }
@@ -1668,13 +1695,14 @@ export default {
       let commentsCount = 0;
 
       if (env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          await env.DB.prepare(
+        await ensureSchema(env.DB);
+        const hasStatus = await hasColumn(env.DB, "comments", "status");
+        if (hasStatus) {
+          await safeRun(
+            env.DB,
             `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-          )
-            .bind(
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+            [
               comment.id,
               comment.post_id,
               comment.content,
@@ -1683,40 +1711,55 @@ export default {
               comment.author_picture,
               comment.created_at,
               commentStatus
-            )
-            .run();
+            ]
+          );
+        } else {
+          await safeRun(
+            env.DB,
+            `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+            [
+              comment.id,
+              comment.post_id,
+              comment.content,
+              comment.author_name,
+              comment.author_email,
+              comment.author_picture,
+              comment.created_at
+            ]
+          );
+        }
 
-          const commentHasStatus = await hasColumn(env.DB, "comments", "status");
-          const statusCond = commentHasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
-          const countRow = await env.DB.prepare(
-            `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`
-          )
-            .bind(postId)
-            .first();
-          commentsCount = Number(countRow?.total || 0);
+        const statusCond = hasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
+        const countRow = await safeFirst(
+          env.DB,
+          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`,
+          [postId]
+        );
+        commentsCount = Number(countRow?.total || 0);
 
-          if (await hasColumn(env.DB, "posts", "comments_count")) {
-            await env.DB.prepare(`UPDATE posts SET comments_count = ?1 WHERE id = ?2`)
-              .bind(commentsCount, postId)
-              .run();
+        if (await hasColumn(env.DB, "posts", "comments_count")) {
+          await safeRun(env.DB, `UPDATE posts SET comments_count = ?1 WHERE id = ?2`, [
+            commentsCount,
+            postId
+          ]);
+        }
+
+        if (commentStatus === "approved") {
+          const postOwner = await safeFirst(
+            env.DB,
+            `SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`,
+            [postId]
+          );
+          if (postOwner?.author_email) {
+            await createNotification({
+              recipientKey: postOwner.author_email,
+              actor: user,
+              type: "comment",
+              message: `${authorName} đã bình luận: "${content.slice(0, 60)}"`,
+              targetId: postId
+            });
           }
-
-          if (commentStatus === "approved") {
-            const postOwner = await env.DB.prepare(`SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`)
-              .bind(postId)
-              .first();
-            if (postOwner?.author_email) {
-              await createNotification({
-                recipientKey: postOwner.author_email,
-                actor: user,
-                type: "comment",
-                message: `${authorName} đã bình luận: "${content.slice(0, 60)}"`,
-                targetId: postId
-              });
-            }
-          }
-        } catch (err) {
-          return jsonErr(`Lỗi lưu bình luận vào D1: ${String(err)}`, 500);
         }
       }
 
@@ -1738,12 +1781,13 @@ export default {
       await ensureSchema(env.DB);
       const postHasStatus = await hasColumn(env.DB, "posts", "status");
       const whereClause = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
-      const { results } = await env.DB.prepare(
+      const results = await safeAll(
+        env.DB,
         `SELECT content FROM posts ${whereClause} ORDER BY rowid DESC LIMIT 500`
-      ).all();
+      );
 
       const tagCounts = new Map();
-      for (const row of results || []) {
+      for (const row of results) {
         const matches = String(row.content || "").match(/#[a-zA-ZÀ-ỹ0-9_]+/g) || [];
         for (const rawTag of matches) {
           const tag = rawTag.toLowerCase();
@@ -1788,31 +1832,45 @@ export default {
       const postHasStatus = await hasColumn(env.DB, "posts", "status");
       const postWhere = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
 
-      const [{ results: profiles }, { results: postAuthors }, { results: followingRows }] =
-        await Promise.all([
-          env.DB.prepare(
-            `SELECT user_key, email, name, bio, picture FROM user_profiles ${profWhere} ORDER BY updated_at DESC LIMIT 50`
-          ).all(),
-          env.DB.prepare(
-            `SELECT author_email, author_name, author_picture, COUNT(*) AS posts_count FROM posts ${postWhere} GROUP BY author_email, author_name, author_picture LIMIT 50`
-          ).all(),
-          myKey
-            ? env.DB.prepare(`SELECT LOWER(target_key) AS t FROM user_follows WHERE LOWER(follower_key) = ?1`)
-                .bind(myKey)
-                .all()
-            : Promise.resolve({ results: [] })
-        ]);
+      const [profiles, postAuthors, followingRows] = await Promise.all([
+        safeAll(
+          env.DB,
+          `SELECT COALESCE(user_key, email, name) AS user_key,
+                  COALESCE(email, '') AS email,
+                  COALESCE(name, email, 'Thành viên') AS name,
+                  COALESCE(bio, '') AS bio,
+                  COALESCE(picture, '') AS picture
+           FROM user_profiles ${profWhere} ORDER BY rowid DESC LIMIT 50`
+        ),
+        safeAll(
+          env.DB,
+          `SELECT COALESCE(author_email, '') AS author_email,
+                  COALESCE(author_name, author_email, 'Thành viên') AS author_name,
+                  COALESCE(author_picture, '') AS author_picture,
+                  COUNT(*) AS posts_count
+           FROM posts ${postWhere} GROUP BY author_email, author_name, author_picture LIMIT 50`
+        ),
+        myKey && (await hasColumn(env.DB, "user_follows", "follower_key"))
+          ? safeAll(
+              env.DB,
+              `SELECT LOWER(target_key) AS t FROM user_follows WHERE LOWER(follower_key) = ?1`,
+              [myKey]
+            )
+          : Promise.resolve([])
+      ]);
 
-      const followingSet = new Set((followingRows || []).map((r) => String(r.t || "")));
+      const followingSet = new Set(followingRows.map((r) => String(r.t || "")));
       const userMap = new Map();
 
-      for (const a of postAuthors || []) {
+      for (const a of postAuthors) {
         const key = String(a.author_email || a.author_name || "").trim().toLowerCase();
         if (!key) continue;
+        const displayName = String(a.author_name || a.author_email || "Thành viên").trim();
         userMap.set(key, {
           id: a.author_email || key,
           email: a.author_email || "",
-          name: a.author_name || "Thành viên",
+          name: displayName,
+          displayName,
           bio: "",
           picture: a.author_picture || "",
           avatar: a.author_picture || "",
@@ -1821,17 +1879,20 @@ export default {
         });
       }
 
-      for (const p of profiles || []) {
+      for (const p of profiles) {
         const key = String(p.email || p.user_key || p.name || "").trim().toLowerCase();
         if (!key) continue;
         const prev = userMap.get(key) || { postsCount: 0 };
+        const displayName = String(p.name || p.email || prev.name || "Thành viên").trim();
+        const pic = String(p.picture || prev.picture || "").trim();
         userMap.set(key, {
           id: p.email || p.user_key || key,
           email: p.email || prev.email || "",
-          name: p.name || prev.name || "Thành viên",
+          name: displayName,
+          displayName,
           bio: p.bio || "",
-          picture: p.picture || prev.picture || "",
-          avatar: p.picture || prev.picture || "",
+          picture: pic,
+          avatar: pic,
           postsCount: prev.postsCount,
           isFollowing: followingSet.has(key)
         });
@@ -1852,14 +1913,25 @@ export default {
       if (!myKey || !env.DB) return jsonOk({ notifications: [], unreadCount: 0 });
 
       await ensureSchema(env.DB);
-      const { results } = await env.DB.prepare(
-        `SELECT id, actor_name, actor_email, actor_picture, type, message, target_id, is_read, created_at
-         FROM notifications WHERE LOWER(recipient_key) = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 50`
-      )
-        .bind(myKey)
-        .all();
+      if (!(await hasColumn(env.DB, "notifications", "recipient_key"))) {
+        return jsonOk({ ok: true, notifications: [], unreadCount: 0 });
+      }
 
-      const notifications = results || [];
+      const notifications = await safeAll(
+        env.DB,
+        `SELECT id,
+                COALESCE(actor_name, actor_email, 'Thành viên') AS actor_name,
+                COALESCE(actor_email, '') AS actor_email,
+                COALESCE(actor_picture, '') AS actor_picture,
+                COALESCE(type, 'info') AS type,
+                COALESCE(message, '') AS message,
+                COALESCE(target_id, '') AS target_id,
+                COALESCE(is_read, 0) AS is_read,
+                COALESCE(created_at, '') AS created_at
+         FROM notifications WHERE LOWER(recipient_key) = ?1 ORDER BY rowid DESC LIMIT 50`,
+        [myKey]
+      );
+
       const unreadCount = notifications.filter((n) => Number(n.is_read || 0) === 0).length;
       return jsonOk({ ok: true, notifications, unreadCount });
     }
@@ -1873,9 +1945,11 @@ export default {
       if (!myKey || !env.DB) return jsonOk({ ok: true });
 
       await ensureSchema(env.DB);
-      await env.DB.prepare(`UPDATE notifications SET is_read = 1 WHERE LOWER(recipient_key) = ?1`)
-        .bind(myKey)
-        .run();
+      if (await hasColumn(env.DB, "notifications", "recipient_key")) {
+        await safeRun(env.DB, `UPDATE notifications SET is_read = 1 WHERE LOWER(recipient_key) = ?1`, [
+          myKey
+        ]);
+      }
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
@@ -1889,6 +1963,13 @@ export default {
       if (!myKey || !env.DB) return jsonOk({ conversations: [], messages: [] });
 
       await ensureSchema(env.DB);
+      if (
+        !(await hasColumn(env.DB, "direct_messages", "sender_key")) ||
+        !(await hasColumn(env.DB, "direct_messages", "recipient_key"))
+      ) {
+        return jsonOk({ ok: true, conversations: [], messages: [] });
+      }
+
       const peerKey = String(
         url.searchParams.get("with") ||
           url.searchParams.get("peer") ||
@@ -1899,30 +1980,37 @@ export default {
         .toLowerCase();
 
       if (peerKey) {
-        const { results: msgs } = await env.DB.prepare(
-          `SELECT id, sender_key, recipient_key, sender_name, sender_picture, content, created_at
+        const msgs = await safeAll(
+          env.DB,
+          `SELECT id, sender_key, recipient_key,
+                  COALESCE(sender_name, sender_key, 'Thành viên') AS sender_name,
+                  COALESCE(sender_picture, '') AS sender_picture,
+                  COALESCE(content, '') AS content,
+                  COALESCE(created_at, '') AS created_at
            FROM direct_messages
            WHERE (LOWER(sender_key) = ?1 AND LOWER(recipient_key) = ?2)
               OR (LOWER(sender_key) = ?2 AND LOWER(recipient_key) = ?1)
-           ORDER BY created_at ASC, rowid ASC LIMIT 100`
-        )
-          .bind(myKey, peerKey)
-          .all();
-
-        return jsonOk({ ok: true, messages: msgs || [] });
+           ORDER BY rowid ASC LIMIT 100`,
+          [myKey, peerKey]
+        );
+        return jsonOk({ ok: true, messages: msgs });
       }
 
-      const { results: rows } = await env.DB.prepare(
-        `SELECT sender_key, recipient_key, sender_name, sender_picture, content, created_at
+      const rows = await safeAll(
+        env.DB,
+        `SELECT sender_key, recipient_key,
+                COALESCE(sender_name, sender_key, 'Thành viên') AS sender_name,
+                COALESCE(sender_picture, '') AS sender_picture,
+                COALESCE(content, '') AS content,
+                COALESCE(created_at, '') AS created_at
          FROM direct_messages
          WHERE LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1
-         ORDER BY created_at DESC, rowid DESC LIMIT 200`
-      )
-        .bind(myKey)
-        .all();
+         ORDER BY rowid DESC LIMIT 200`,
+        [myKey]
+      );
 
       const convMap = new Map();
-      for (const r of rows || []) {
+      for (const r of rows) {
         const sKey = String(r.sender_key || "").toLowerCase();
         const rKey = String(r.recipient_key || "").toLowerCase();
         const otherKey = sKey === myKey ? rKey : sKey;
@@ -1963,17 +2051,17 @@ export default {
         id: crypto.randomUUID(),
         sender_key: myKey,
         recipient_key: recipientKey,
-        sender_name: currentUser.name || "Thành viên",
+        sender_name: currentUser.name || currentUser.email || "Thành viên",
         sender_picture: currentUser.picture || "",
         content,
         created_at: new Date().toISOString()
       };
 
-      await env.DB.prepare(
+      await safeRun(
+        env.DB,
         `INSERT INTO direct_messages (id, sender_key, recipient_key, sender_name, sender_picture, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
-      )
-        .bind(
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+        [
           msg.id,
           msg.sender_key,
           msg.recipient_key,
@@ -1981,8 +2069,8 @@ export default {
           msg.sender_picture,
           msg.content,
           msg.created_at
-        )
-        .run();
+        ]
+      );
 
       await createNotification({
         recipientKey,
@@ -2008,12 +2096,12 @@ export default {
 
       if (!targetId) return jsonErr("Thiếu mục cần báo cáo.", 400);
       await ensureSchema(env.DB);
-      await env.DB.prepare(
+      await safeRun(
+        env.DB,
         `INSERT INTO content_reports (id, reporter_key, target_type, target_id, reason, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'open', ?6)`
-      )
-        .bind(crypto.randomUUID(), myKey, targetType, targetId, reason, new Date().toISOString())
-        .run();
+         VALUES (?1, ?2, ?3, ?4, ?5, 'open', ?6)`,
+        [crypto.randomUUID(), myKey, targetType, targetId, reason, new Date().toISOString()]
+      );
 
       return jsonOk({ ok: true, message: "Đã gửi báo cáo tới khu vực quản trị." }, 201);
     }
@@ -2028,33 +2116,40 @@ export default {
       const postHasModReason = await hasColumn(env.DB, "posts", "moderation_reason");
       const profHasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
 
-      const flaggedQuery = postHasStatus
-        ? env.DB.prepare(
-            `SELECT id, content, author_name, author_email, status, ${
-              postHasModReason ? "moderation_reason" : "'' AS moderation_reason"
-            }, created_at FROM posts WHERE status = 'flagged' OR status = 'hidden' ORDER BY rowid DESC LIMIT 50`
-          ).all()
-        : Promise.resolve({ results: [] });
-
-      const [{ results: flagged }, { results: reports }, { results: users }] = await Promise.all([
-        flaggedQuery,
-        env.DB.prepare(
+      const [flagged, reports, users] = await Promise.all([
+        postHasStatus
+          ? safeAll(
+              env.DB,
+              `SELECT id, content,
+                      COALESCE(author_name, author_email, 'Thành viên') AS author_name,
+                      COALESCE(author_email, '') AS author_email,
+                      status,
+                      ${postHasModReason ? "COALESCE(moderation_reason, '')" : "''"} AS moderation_reason,
+                      COALESCE(created_at, '') AS created_at
+               FROM posts WHERE status = 'flagged' OR status = 'hidden' ORDER BY rowid DESC LIMIT 50`
+            )
+          : Promise.resolve([]),
+        safeAll(
+          env.DB,
           `SELECT id, reporter_key, target_type, target_id, reason, status, created_at
            FROM content_reports WHERE status = 'open' ORDER BY rowid DESC LIMIT 50`
-        ).all(),
-        env.DB.prepare(
-          `SELECT user_key, email, name, ${
-            profHasBlocked ? "blocked" : "0 AS blocked"
-          } FROM user_profiles ORDER BY updated_at DESC LIMIT 50`
-        ).all()
+        ),
+        safeAll(
+          env.DB,
+          `SELECT COALESCE(user_key, email, name) AS user_key,
+                  COALESCE(email, '') AS email,
+                  COALESCE(name, email, 'Thành viên') AS name,
+                  ${profHasBlocked ? "COALESCE(blocked, 0)" : "0"} AS blocked
+           FROM user_profiles ORDER BY rowid DESC LIMIT 50`
+        )
       ]);
 
       return jsonOk({
         ok: true,
         isAdmin: isAdminUser(currentUser),
-        flaggedPosts: flagged || [],
-        reports: reports || [],
-        users: users || []
+        flaggedPosts: flagged,
+        reports,
+        users
       });
     }
 
@@ -2067,7 +2162,7 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       const postId = String(body.postId || body.post_id || "").trim();
-      const action = String(body.action || "").trim().toLowerCase(); // approve | hide | delete
+      const action = String(body.action || "").trim().toLowerCase();
 
       if (!postId || !["approve", "hide", "delete"].includes(action)) {
         return jsonErr("Tham số kiểm duyệt không hợp lệ.", 400);
@@ -2075,22 +2170,18 @@ export default {
 
       await ensureSchema(env.DB);
       if (action === "delete") {
-        await env.DB.batch([
-          env.DB.prepare(`DELETE FROM comments WHERE post_id = ?1`).bind(postId),
-          env.DB.prepare(`DELETE FROM post_reactions WHERE post_id = ?1`).bind(postId),
-          env.DB.prepare(`DELETE FROM poll_votes WHERE post_id = ?1`).bind(postId),
-          env.DB.prepare(`DELETE FROM posts WHERE id = ?1`).bind(postId)
-        ]);
+        await safeRun(env.DB, `DELETE FROM comments WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM post_reactions WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM poll_votes WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM posts WHERE id = ?1`, [postId]);
       } else if (await hasColumn(env.DB, "posts", "status")) {
         const nextStatus = action === "approve" ? "approved" : "hidden";
-        await env.DB.prepare(`UPDATE posts SET status = ?1 WHERE id = ?2`)
-          .bind(nextStatus, postId)
-          .run();
+        await safeRun(env.DB, `UPDATE posts SET status = ?1 WHERE id = ?2`, [nextStatus, postId]);
       }
 
-      await env.DB.prepare(`UPDATE content_reports SET status = 'resolved' WHERE target_id = ?1`)
-        .bind(postId)
-        .run();
+      await safeRun(env.DB, `UPDATE content_reports SET status = 'resolved' WHERE target_id = ?1`, [
+        postId
+      ]);
 
       return jsonOk({ ok: true, postId, action });
     }
@@ -2111,17 +2202,16 @@ export default {
       if (!targetKey) return jsonErr("Thiếu tài khoản mục tiêu.", 400);
       await ensureSchema(env.DB);
       if (await hasColumn(env.DB, "user_profiles", "blocked")) {
-        await env.DB.prepare(
-          `UPDATE user_profiles SET blocked = ?1 WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`
-        )
-          .bind(blocked, targetKey)
-          .run();
+        await safeRun(
+          env.DB,
+          `UPDATE user_profiles SET blocked = ?1 WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`,
+          [blocked, targetKey]
+        );
       }
 
       return jsonOk({ ok: true, userKey: targetKey, blocked: blocked === 1 });
     }
 
-    // Phục vụ tài nguyên tĩnh từ ASSETS
     const assetRes = await env.ASSETS.fetch(request);
     return withCors(assetRes);
   }
