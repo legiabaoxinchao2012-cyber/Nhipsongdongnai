@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/schemas/wrangler.json",
+  "name": "nhip-song-dong-nai-cf",
+  "main": "src/index.js",
+  "compatibility_date": "2026-04-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nhip_song_dong_nai_db",
+      "database_id": "THAY_DATABASE_ID_CUA_BAN"
+    }
+  ]
+}
