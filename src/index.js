@@ -89,7 +89,8 @@ export default {
               id: googleUser.id,
               email: googleUser.email,
               name: googleUser.name,
-              picture: googleUser.picture
+              picture: googleUser.picture,
+              bio: ""
             })
           )
         )
@@ -113,6 +114,11 @@ export default {
       } catch {
         return null;
       }
+    };
+
+    const buildSessionCookie = (userObj) => {
+      const payload = btoa(unescape(encodeURIComponent(JSON.stringify(userObj))));
+      return `nsdn_session=${payload}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`;
     };
 
     const getUserKey = (user) => (user?.email || user?.id || "").trim().toLowerCase();
@@ -187,10 +193,49 @@ export default {
         .run();
     };
 
-    // 3. Kiểm tra trạng thái đăng nhập hiện tại
+    const ensureProfilesTable = async (db) => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS user_profiles (
+            user_key TEXT PRIMARY KEY,
+            email TEXT DEFAULT '',
+            name TEXT DEFAULT '',
+            bio TEXT DEFAULT '',
+            picture TEXT DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+          )`
+        )
+        .run();
+    };
+
+    // 3. Kiểm tra trạng thái đăng nhập hiện tại (kèm bio/tên/ảnh mới nhất từ D1)
     if (url.pathname === "/api/auth/me") {
       const user = getCurrentUser();
-      return Response.json({ authenticated: Boolean(user), user });
+      if (!user) {
+        return Response.json({ authenticated: false, user: null });
+      }
+      const userKey = getUserKey(user);
+      let mergedUser = { ...user, bio: user.bio || "" };
+      if (env.DB && userKey) {
+        try {
+          await ensureProfilesTable(env.DB);
+          const savedProfile = await env.DB.prepare(
+            `SELECT name, bio, picture FROM user_profiles WHERE user_key = ?1 LIMIT 1`
+          )
+            .bind(userKey)
+            .first();
+          if (savedProfile) {
+            mergedUser = {
+              ...mergedUser,
+              name: savedProfile.name || mergedUser.name,
+              bio: savedProfile.bio ?? mergedUser.bio,
+              picture: savedProfile.picture || mergedUser.picture,
+              avatar: savedProfile.picture || mergedUser.picture
+            };
+          }
+        } catch {}
+      }
+      return Response.json({ authenticated: true, user: mergedUser });
     }
 
     // 4. Upload ảnh (tự nhận mọi field file trong FormData hoặc base64)
@@ -257,7 +302,9 @@ export default {
           ok: true,
           url: dataUrl,
           image_url: dataUrl,
-          imageUrl: dataUrl
+          imageUrl: dataUrl,
+          picture: dataUrl,
+          avatar: dataUrl
         });
       } catch (err) {
         return Response.json(
@@ -370,16 +417,29 @@ export default {
       return enriched;
     };
 
-    // 5. Trang cá nhân của mình hoặc người khác (/api/profile, /api/users/:id/profile, /api/users/:id)
+    // 5. Đọc và cập nhật trang cá nhân (/api/profile, /api/me/profile, /api/users/me, /api/users/:id)
     const userProfileMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/profile)?$/);
-    if (
-      (url.pathname === "/api/profile" || url.pathname === "/api/me/profile" || userProfileMatch) &&
-      request.method === "GET"
-    ) {
+    const isProfileRoute =
+      url.pathname === "/api/profile" ||
+      url.pathname === "/api/me/profile" ||
+      Boolean(userProfileMatch);
+
+    if (isProfileRoute && request.method === "GET") {
       const currentUser = getCurrentUser();
+      const rawParam = userProfileMatch?.[1] || "";
+      const isSelf =
+        !rawParam ||
+        rawParam.toLowerCase() === "me" ||
+        (currentUser?.email && decodeURIComponent(rawParam).toLowerCase() === currentUser.email.toLowerCase());
+
       const targetIdentifier = decodeURIComponent(
-        (userProfileMatch?.[1] || url.searchParams.get("user") || url.searchParams.get("email") || "").trim()
-      ).toLowerCase();
+        (isSelf ? currentUser?.email || currentUser?.name || "" : rawParam) ||
+          url.searchParams.get("user") ||
+          url.searchParams.get("email") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
 
       try {
         const allPosts = await loadEnrichedPosts(false);
@@ -397,12 +457,24 @@ export default {
             )
           : allPosts;
 
+        let savedProfile = null;
+        if (env.DB && targetIdentifier) {
+          await ensureProfilesTable(env.DB);
+          savedProfile = await env.DB.prepare(
+            `SELECT name, bio, picture, email FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`
+          )
+            .bind(targetIdentifier)
+            .first();
+        }
+
         const samplePost = matchingPosts[0] || null;
         const profile = {
-          id: samplePost?.author_email || currentUser?.id || targetIdentifier || "member",
-          name: samplePost?.author_name || currentUser?.name || targetIdentifier || "Thành viên",
-          email: samplePost?.author_email || currentUser?.email || "",
-          picture: samplePost?.author_picture || currentUser?.picture || "",
+          id: savedProfile?.email || samplePost?.author_email || (isSelf ? currentUser?.id : "") || targetIdentifier || "member",
+          name: savedProfile?.name || (isSelf ? currentUser?.name : "") || samplePost?.author_name || targetIdentifier || "Thành viên",
+          bio: savedProfile?.bio ?? (isSelf ? currentUser?.bio || "" : ""),
+          email: savedProfile?.email || samplePost?.author_email || (isSelf ? currentUser?.email || "" : ""),
+          picture: savedProfile?.picture || (isSelf ? currentUser?.picture : "") || samplePost?.author_picture || "",
+          avatar: savedProfile?.picture || (isSelf ? currentUser?.picture : "") || samplePost?.author_picture || "",
           postsCount: matchingPosts.length
         };
 
@@ -415,6 +487,94 @@ export default {
       } catch (err) {
         return Response.json({ error: String(err), posts: [] }, { status: 500 });
       }
+    }
+
+    if (
+      isProfileRoute &&
+      (request.method === "PUT" || request.method === "POST" || request.method === "PATCH")
+    ) {
+      const currentUser = getCurrentUser();
+      const userKey = getUserKey(currentUser);
+      if (!currentUser || !userKey) {
+        return Response.json(
+          { error: "Bạn cần đăng nhập Google trước khi chỉnh sửa trang cá nhân." },
+          { status: 401 }
+        );
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Dữ liệu gửi lên không hợp lệ." }, { status: 400 });
+      }
+
+      const nextName = String(
+        body.name ?? body.displayName ?? body.display_name ?? currentUser.name ?? ""
+      ).trim();
+      const nextBio = String(body.bio ?? body.description ?? "").trim();
+      const nextPicture = String(
+        body.picture ?? body.avatar ?? body.avatar_url ?? body.image_url ?? currentUser.picture ?? ""
+      ).trim();
+
+      if (!nextName) {
+        return Response.json({ error: "Tên hiển thị không được để trống." }, { status: 400 });
+      }
+
+      const updatedAt = new Date().toISOString();
+
+      if (env.DB) {
+        try {
+          await ensureProfilesTable(env.DB);
+          await env.DB.prepare(
+            `INSERT INTO user_profiles (user_key, email, name, bio, picture, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(user_key) DO UPDATE SET
+               name = excluded.name,
+               bio = excluded.bio,
+               picture = excluded.picture,
+               updated_at = excluded.updated_at`
+          )
+            .bind(userKey, currentUser.email || "", nextName, nextBio, nextPicture, updatedAt)
+            .run();
+
+          await ensurePostsTable(env.DB);
+          if (currentUser.email) {
+            await env.DB.prepare(
+              `UPDATE posts SET author_name = ?1, author_picture = ?2 WHERE LOWER(author_email) = ?3`
+            )
+              .bind(nextName, nextPicture, currentUser.email.toLowerCase())
+              .run();
+          }
+        } catch (err) {
+          return Response.json(
+            { error: `Lỗi lưu hồ sơ vào database D1: ${String(err)}` },
+            { status: 500 }
+          );
+        }
+      }
+
+      const updatedUser = {
+        ...currentUser,
+        name: nextName,
+        bio: nextBio,
+        picture: nextPicture,
+        avatar: nextPicture
+      };
+
+      return Response.json(
+        {
+          ok: true,
+          profile: updatedUser,
+          user: updatedUser
+        },
+        {
+          status: 200,
+          headers: {
+            "Set-Cookie": buildSessionCookie(updatedUser)
+          }
+        }
+      );
     }
 
     // 6. Lấy danh sách bài viết hoặc bài viết đã lưu
