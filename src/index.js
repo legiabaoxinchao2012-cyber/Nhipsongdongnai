@@ -119,6 +119,39 @@ export default {
       }
     };
 
+    // Helper đảm bảo bảng posts tồn tại và có đủ cột cần thiết
+    const ensurePostsTable = async (db) => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS posts (
+            id TEXT PRIMARY KEY,
+            content TEXT NOT NULL DEFAULT '',
+            author_name TEXT DEFAULT '',
+            author_email TEXT DEFAULT '',
+            author_picture TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+          )`
+        )
+        .run();
+
+      const info = await db.prepare("PRAGMA table_info(posts)").all();
+      const existingCols = new Set((info.results || []).map((c) => c.name));
+
+      const neededCols = [
+        ["content", "TEXT NOT NULL DEFAULT ''"],
+        ["author_name", "TEXT DEFAULT ''"],
+        ["author_email", "TEXT DEFAULT ''"],
+        ["author_picture", "TEXT DEFAULT ''"],
+        ["created_at", "TEXT NOT NULL DEFAULT ''"]
+      ];
+
+      for (const [colName, colDef] of neededCols) {
+        if (!existingCols.has(colName)) {
+          await db.prepare(`ALTER TABLE posts ADD COLUMN ${colName} ${colDef}`).run();
+        }
+      }
+    };
+
     // 3. Kiểm tra trạng thái đăng nhập hiện tại
     if (url.pathname === "/api/auth/me") {
       const user = getCurrentUser();
@@ -129,19 +162,9 @@ export default {
     if (url.pathname === "/api/posts" && request.method === "GET") {
       if (env.DB) {
         try {
-          await env.DB.prepare(
-            `CREATE TABLE IF NOT EXISTS posts (
-              id TEXT PRIMARY KEY,
-              content TEXT NOT NULL,
-              author_name TEXT,
-              author_email TEXT,
-              author_picture TEXT,
-              created_at TEXT NOT NULL
-            )`
-          ).run();
-
+          await ensurePostsTable(env.DB);
           const { results } = await env.DB.prepare(
-            "SELECT id, content, author_name, author_email, author_picture, created_at FROM posts ORDER BY created_at DESC"
+            "SELECT id, content, author_name, author_email, author_picture, created_at FROM posts ORDER BY rowid DESC"
           ).all();
 
           return Response.json({ posts: results || [] });
@@ -184,17 +207,7 @@ export default {
 
       if (env.DB) {
         try {
-          await env.DB.prepare(
-            `CREATE TABLE IF NOT EXISTS posts (
-              id TEXT PRIMARY KEY,
-              content TEXT NOT NULL,
-              author_name TEXT,
-              author_email TEXT,
-              author_picture TEXT,
-              created_at TEXT NOT NULL
-            )`
-          ).run();
-
+          await ensurePostsTable(env.DB);
           await env.DB.prepare(
             `INSERT INTO posts (id, content, author_name, author_email, author_picture, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
