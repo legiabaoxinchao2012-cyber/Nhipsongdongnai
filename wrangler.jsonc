@@ -15,20 +15,3 @@
     }
   ]
 }
-{
-  "$schema": "[https://raw.githubusercontent.com/cloudflare/workers-sdk/main/schemas/wrangler.json](https://raw.githubusercontent.com/cloudflare/workers-sdk/main/schemas/wrangler.json)",
-  "name": "nhip-song-dong-nai-cf",
-  "main": "src/index.js",
-  "compatibility_date": "2026-04-01",
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS"
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "mxh-google-db-02",
-      "database_id": "6a2afc9c-45b0-420a-90ce-a09dd2741fa8"
-    }
-  ]
-}
