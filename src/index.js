@@ -119,7 +119,7 @@ export default {
       }
     };
 
-    // Helper đảm bảo bảng posts tồn tại và có đủ cột cần thiết
+    // Helper đảm bảo bảng posts tồn tại và đủ cột
     const ensurePostsTable = async (db) => {
       await db
         .prepare(
@@ -148,6 +148,41 @@ export default {
       for (const [colName, colDef] of neededCols) {
         if (!existingCols.has(colName)) {
           await db.prepare(`ALTER TABLE posts ADD COLUMN ${colName} ${colDef}`).run();
+        }
+      }
+    };
+
+    // Helper đảm bảo bảng comments tồn tại và đủ cột
+    const ensureCommentsTable = async (db) => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS comments (
+            id TEXT PRIMARY KEY,
+            post_id TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            author_name TEXT DEFAULT '',
+            author_email TEXT DEFAULT '',
+            author_picture TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+          )`
+        )
+        .run();
+
+      const info = await db.prepare("PRAGMA table_info(comments)").all();
+      const existingCols = new Set((info.results || []).map((c) => c.name));
+
+      const neededCols = [
+        ["post_id", "TEXT NOT NULL DEFAULT ''"],
+        ["content", "TEXT NOT NULL DEFAULT ''"],
+        ["author_name", "TEXT DEFAULT ''"],
+        ["author_email", "TEXT DEFAULT ''"],
+        ["author_picture", "TEXT DEFAULT ''"],
+        ["created_at", "TEXT NOT NULL DEFAULT ''"]
+      ];
+
+      for (const [colName, colDef] of neededCols) {
+        if (!existingCols.has(colName)) {
+          await db.prepare(`ALTER TABLE comments ADD COLUMN ${colName} ${colDef}`).run();
         }
       }
     };
@@ -230,6 +265,101 @@ export default {
       }
 
       return Response.json({ ok: true, post }, { status: 201 });
+    }
+
+    // 5. Lấy và đăng bình luận cho bài viết (/api/posts/:id/comments hoặc /api/comments)
+    const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
+    const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
+
+    if (isCommentsRoute && request.method === "GET") {
+      const postIdFromPath = postCommentsMatch ? decodeURIComponent(postCommentsMatch[1]) : "";
+      const postId = (postIdFromPath || url.searchParams.get("postId") || url.searchParams.get("post_id") || "").trim();
+
+      if (env.DB) {
+        try {
+          await ensureCommentsTable(env.DB);
+          const { results } = postId
+            ? await env.DB.prepare(
+                "SELECT id, post_id, content, author_name, author_email, author_picture, created_at FROM comments WHERE post_id = ?1 ORDER BY rowid ASC"
+              )
+                .bind(postId)
+                .all()
+            : await env.DB.prepare(
+                "SELECT id, post_id, content, author_name, author_email, author_picture, created_at FROM comments ORDER BY rowid ASC"
+              ).all();
+
+          return Response.json({ comments: results || [] });
+        } catch (err) {
+          return Response.json({ comments: [], error: String(err) }, { status: 500 });
+        }
+      }
+
+      return Response.json({ comments: [] });
+    }
+
+    if (isCommentsRoute && request.method === "POST") {
+      const user = getCurrentUser();
+      if (!user) {
+        return Response.json(
+          { error: "Bạn cần đăng nhập Google trước khi bình luận." },
+          { status: 401 }
+        );
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Dữ liệu bình luận không hợp lệ." }, { status: 400 });
+      }
+
+      const postIdFromPath = postCommentsMatch ? decodeURIComponent(postCommentsMatch[1]) : "";
+      const postId = (postIdFromPath || body.postId || body.post_id || "").trim();
+      const content = (body.content || body.text || body.comment || "").trim();
+
+      if (!postId) {
+        return Response.json({ error: "Thiếu mã bài viết cần bình luận." }, { status: 400 });
+      }
+      if (!content) {
+        return Response.json({ error: "Nội dung bình luận không được để trống." }, { status: 400 });
+      }
+
+      const comment = {
+        id: crypto.randomUUID(),
+        post_id: postId,
+        content,
+        author_name: user.name || "Thành viên",
+        author_email: user.email || "",
+        author_picture: user.picture || "",
+        created_at: new Date().toISOString()
+      };
+
+      if (env.DB) {
+        try {
+          await ensureCommentsTable(env.DB);
+          await env.DB.prepare(
+            `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+          )
+            .bind(
+              comment.id,
+              comment.post_id,
+              comment.content,
+              comment.author_name,
+              comment.author_email,
+              comment.author_picture,
+              comment.created_at
+            )
+            .run();
+        } catch (err) {
+          return Response.json(
+            { error: `Lỗi lưu bình luận vào D1: ${String(err)}` },
+            { status: 500 }
+          );
+        }
+      }
+
+      return Response.json({ ok: true, comment }, { status: 201 });
     }
 
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
