@@ -13,7 +13,7 @@ export default {
 
       const redirectUri = `${url.origin}/auth/google/callback`;
       const googleAuthUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-      googleAuthUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
+      googleAuthUrl.searchParams.set("client_id", (env.GOOGLE_CLIENT_ID || "").trim());
       googleAuthUrl.searchParams.set("redirect_uri", redirectUri);
       googleAuthUrl.searchParams.set("response_type", "code");
       googleAuthUrl.searchParams.set("scope", "openid email profile");
