@@ -12,8 +12,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
     <!-- Font Awesome 6 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <!-- Socket.IO Client từ máy chủ Node.js -->
-    <script src="/socket.io/socket.io.js"></script>
 
     <script>
         tailwind.config = {
@@ -102,15 +100,12 @@
 
     <!-- ====================================================================================
          GIAI ĐOẠN 1: CỔNG ĐĂNG NHẬP BẮT BUỘC (AUTH GATE — CHƯA ĐĂNG NHẬP)
-         - Không hiển thị bất kỳ bài viết, bình luận hay danh sách thành viên nào.
-         - Chỉ có phần giới thiệu + khung truy cập với duy nhất nút Tiếp tục với Google.
          ==================================================================================== -->
     <div id="auth-gate-screen" class="hidden min-h-screen auth-mesh-bg text-white flex items-center justify-center p-4 sm:p-6 lg:p-10 relative overflow-hidden">
         <div class="absolute -top-24 -left-24 w-96 h-96 bg-brand-500/20 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -right-24 w-96 h-96 bg-sunset-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
         <div class="relative z-10 max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-            <!-- Phần 1: Giới thiệu -->
             <div class="lg:col-span-7 space-y-6 text-center lg:text-left">
                 <div class="inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-md">
                     <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-500 via-emerald-400 to-sunset-500 flex items-center justify-center shadow-lg">
@@ -131,7 +126,6 @@
                     Mạng xã hội dành riêng cho cộng đồng trẻ tại Biên Hòa, Long Khánh và 11 huyện thị Đồng Nai — nơi chia sẻ khoảnh khắc, review ẩm thực, góc chill và kết nối bạn bè thật.
                 </p>
 
-                <!-- 3 điểm nổi bật -->
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-2 text-left">
                     <div class="p-4 rounded-2xl bg-white/[0.07] border border-white/10 backdrop-blur-sm">
                         <div class="w-9 h-9 rounded-xl bg-brand-500/20 text-emerald-300 flex items-center justify-center mb-2.5">
@@ -157,7 +151,6 @@
                 </div>
             </div>
 
-            <!-- Phần 2: Khung truy cập (Duy nhất nút Google) -->
             <div class="lg:col-span-5">
                 <div class="glass-card text-slate-900 rounded-[2rem] p-7 sm:p-9 shadow-2xl border border-white/40 relative">
                     <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-500 to-teal-600 text-white flex items-center justify-center text-2xl shadow-lg shadow-brand-500/30 mb-6 animate-float">
@@ -211,7 +204,6 @@
             </div>
 
             <form onsubmit="submitOnboarding(event)" class="space-y-5">
-                <!-- Bước 1: Ảnh đại diện -->
                 <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
                     <div class="flex items-center justify-between mb-3">
                         <span class="text-xs font-bold uppercase tracking-wider text-brand-700">Bước 1 • Ảnh đại diện</span>
@@ -228,7 +220,6 @@
                     </div>
                 </div>
 
-                <!-- Bước 2: Tên hiển thị -->
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-brand-700 mb-1.5">
                         Bước 2 • Tên hiển thị
@@ -238,7 +229,6 @@
                            class="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 outline-none text-sm font-semibold transition-all">
                 </div>
 
-                <!-- Bước 3: Chọn @username duy nhất -->
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-brand-700 mb-1.5">
                         Bước 3 • Chọn @username duy nhất
@@ -270,10 +260,9 @@
     </div>
 
     <!-- ====================================================================================
-         GIAI ĐOẠN 3 & 4: KHÔNG GIAN CHÍNH BÊN TRONG (CHỈ MỞ KHI ĐÃ ĐĂNG NHẬP)
+         GIAI ĐOẠN 3 & 4: KHÔNG GIAN CHÍNH BÊN TRONG
          ==================================================================================== -->
     <div id="app-shell" class="hidden min-h-screen flex flex-col">
-        <!-- Mobile Header -->
         <header class="lg:hidden sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 h-14 flex items-center justify-between">
             <button onclick="navigateTo('/feed')" class="flex items-center gap-2.5">
                 <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-brand-500 to-sunset-500 flex items-center justify-center text-white text-sm shadow">
@@ -291,10 +280,7 @@
             </div>
         </header>
 
-        <!-- Bố cục 3 cột cố định trên Desktop -->
         <div class="max-w-7xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-6 px-0 sm:px-4 lg:px-6">
-
-            <!-- CỘT TRÁI: THANH ĐIỀU HƯỚNG & TÀI KHOẢN -->
             <aside class="hidden lg:flex lg:col-span-3 flex-col justify-between sticky top-0 h-screen py-5 pr-2">
                 <div class="space-y-6">
                     <button onclick="navigateTo('/feed')" class="flex items-center gap-3 px-3 text-left group">
@@ -340,7 +326,6 @@
                     </button>
                 </div>
 
-                <!-- Góc dưới cùng: Thẻ tài khoản + Đăng xuất -->
                 <div class="pt-4 border-t border-slate-200/80">
                     <div class="p-3 rounded-2xl bg-white border border-slate-200/80 shadow-sm flex items-center justify-between gap-2">
                         <button onclick="navigateToMyProfile()" class="flex items-center gap-2.5 min-w-0 text-left">
@@ -357,7 +342,6 @@
                 </div>
             </aside>
 
-            <!-- CỘT GIỮA: BẢNG TIN & CÁC TRANG CHỨC NĂNG -->
             <main class="lg:col-span-6 py-4 lg:py-5 pb-24 lg:pb-10 min-w-0 px-2 sm:px-0">
                 <div id="view-feed" class="space-y-4"></div>
                 <div id="view-explore" class="hidden space-y-4"></div>
@@ -368,7 +352,6 @@
                 <div id="view-admin" class="hidden space-y-4"></div>
             </main>
 
-            <!-- CỘT PHẢI: TÌM KIẾM & KẾT NỐI MỞ RỘNG -->
             <aside class="hidden lg:block lg:col-span-3 sticky top-0 h-screen overflow-y-auto py-5 pl-2 space-y-5">
                 <div class="relative">
                     <div class="relative">
@@ -406,7 +389,6 @@
             </aside>
         </div>
 
-        <!-- Mobile Bottom Navigation -->
         <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around">
             <button data-mroute="/feed" onclick="navigateTo('/feed')" class="m-nav-item flex flex-col items-center p-2 text-brand-600">
                 <i class="fa-solid fa-house text-lg"></i><span class="text-[10px] font-semibold mt-0.5">Trang chủ</span>
@@ -519,10 +501,9 @@
         <img id="lightbox-img" src="" alt="Preview" class="max-w-full max-h-[90vh] rounded-2xl shadow-2xl object-contain">
     </div>
 
-    <!-- ====================================================================================
-         JAVASCRIPT: KẾT NỐI TRỰC TIẾP VỚI MÁY CHỦ (ZERO FAKE DATA)
-         ==================================================================================== -->
     <script>
+        const DEFAULT_AVATAR = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" rx="40" fill="#e2e8f0"/><circle cx="40" cy="31" r="14" fill="#64748b"/><path d="M16 68c4-13 15-20 24-20s20 7 24 20" fill="#64748b"/></svg>');
+
         let currentUser = null;
         let socket = null;
         let onlineUserIds = new Set();
@@ -546,7 +527,15 @@
         let composerPollOptions = ['', ''];
         let postCache = {};
 
-        // ==================== API CLIENT GỌI MÁY CHỦ ====================
+        function safeAuthor(a) {
+            const src = (a && typeof a === 'object') ? a : {};
+            const username = String(src.username || 'thanh_vien').replace(/[^a-zA-Z0-9_]/g, '') || 'thanh_vien';
+            const displayName = String(src.displayName || src.name || username);
+            const avatar = src.avatar || DEFAULT_AVATAR;
+            const badge = src.badge || 'Thành viên';
+            return { ...src, id: src.id || '', username, displayName, avatar, badge };
+        }
+
         async function apiFetch(url, options = {}) {
             const opts = {
                 credentials: 'same-origin',
@@ -573,14 +562,12 @@
             return res.urls || [];
         }
 
-        // ==================== GIAI ĐOẠN 1 & 2: KHỞI ĐỘNG & CHẶN TRUY CẬP ====================
         async function bootstrapApp() {
-            // Cảnh báo nếu mở trực tiếp bằng file:// thay vì chạy qua Node.js server
             if (window.location.protocol === 'file:') {
                 document.getElementById('boot-loader').classList.add('hidden');
                 enforceAuthGate();
                 const banner = document.getElementById('auth-error-banner');
-                banner.innerHTML = 'Bạn đang mở trực tiếp file HTML (<code>file://</code>). Hãy chạy máy chủ bằng lệnh <code>npm start</code> và mở địa chỉ <code>http://localhost:3000</code> để đăng nhập Google thật.';
+                banner.innerHTML = 'Bạn đang mở trực tiếp file HTML (<code>file://</code>). Hãy chạy qua máy chủ để đăng nhập Google thật.';
                 banner.classList.remove('hidden');
                 return;
             }
@@ -608,7 +595,6 @@
                     return;
                 }
 
-                // Chặn truy cập trực tiếp đường dẫn nội bộ khi chưa đăng nhập
                 const hash = window.location.hash.replace('#', '');
                 if (hash && hash !== '/' && hash !== '') {
                     history.replaceState(null, '', '#/');
@@ -620,14 +606,14 @@
                 if (authErr) showAuthError(authErr);
             } catch {
                 document.getElementById('boot-loader').classList.add('hidden');
-                enforceAuthGate('Không thể kết nối tới máy chủ. Vui lòng kiểm tra server Node.js.');
+                enforceAuthGate('Không thể kết nối tới máy chủ. Vui lòng kiểm tra lại server.');
             }
         }
 
         function showAuthError(code) {
             const banner = document.getElementById('auth-error-banner');
             const map = {
-                missing_config: 'Máy chủ chưa điền GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET trong file .env.',
+                missing_config: 'Máy chủ chưa điền GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.',
                 banned: 'Tài khoản này đã bị khóa do vi phạm tiêu chuẩn cộng đồng.',
                 cancelled: 'Bạn đã hủy quá trình đăng nhập Google.',
                 oauth_failed: 'Xác thực Google thất bại. Vui lòng kiểm tra lại cấu hình Callback URL.'
@@ -637,7 +623,10 @@
         }
 
         function enforceAuthGate(noticeMsg = '') {
-            if (socket) { socket.disconnect(); socket = null; }
+            if (socket && typeof socket.disconnect === 'function') {
+                try { socket.disconnect(); } catch {}
+                socket = null;
+            }
             document.getElementById('app-shell').classList.add('hidden');
             document.getElementById('auth-gate-screen').classList.remove('hidden');
             if (noticeMsg) showToast(noticeMsg, 'warning');
@@ -652,14 +641,13 @@
             window.location.href = '/auth/google';
         }
 
-        // ==================== ONBOARDING 3 BƯỚC ====================
         let onboardingAvatarUrl = '';
         let usernameTimer = null;
 
         function openOnboardingModal(gp) {
-            onboardingAvatarUrl = gp.picture || '';
+            onboardingAvatarUrl = gp.picture || DEFAULT_AVATAR;
             document.getElementById('ob-avatar-preview').src = onboardingAvatarUrl;
-            document.getElementById('ob-email-note').textContent = `Tài khoản Google: ${gp.email}`;
+            document.getElementById('ob-email-note').textContent = `Tài khoản Google: ${gp.email || ''}`;
             document.getElementById('ob-display-name').value = gp.name || '';
             const suggested = (gp.email || 'user').split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 20);
             document.getElementById('ob-username').value = suggested;
@@ -730,13 +718,12 @@
             enforceAuthGate('Đã đăng xuất an toàn.');
         }
 
-        // ==================== APP SHELL & SOCKET.IO ====================
         function enterAppShell() {
             document.getElementById('auth-gate-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.remove('hidden');
 
-            document.getElementById('sidebar-user-avatar').src = currentUser.avatar;
-            document.getElementById('sidebar-user-name').textContent = currentUser.displayName;
+            document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
+            document.getElementById('sidebar-user-name').textContent = currentUser.displayName || currentUser.username;
             document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
             document.getElementById('nav-admin-btn').classList.toggle('hidden', currentUser.role !== 'admin');
 
@@ -749,12 +736,12 @@
         }
 
         function connectRealtimeSocket() {
-            if (typeof io === 'undefined') return;
-            if (socket) socket.disconnect();
-            socket = io({ withCredentials: true });
+            if (typeof window.io !== 'function') return;
+            if (socket && typeof socket.disconnect === 'function') socket.disconnect();
+            socket = window.io({ withCredentials: true });
 
             socket.on('presence:list', (ids) => {
-                onlineUserIds = new Set(ids);
+                onlineUserIds = new Set(Array.isArray(ids) ? ids : []);
                 if (currentRoute === '/messages') renderMessagesView();
             });
 
@@ -764,6 +751,7 @@
             });
 
             socket.on('chat:new', (msg) => {
+                if (!msg) return;
                 const conv = conversationsCache.find(c => c.id === msg.conversationId);
                 if (conv) {
                     conv.messages.push(msg);
@@ -863,7 +851,6 @@
             if (currentUser) navigateTo('/u/' + currentUser.username);
         }
 
-        // ==================== GIAI ĐOẠN 3: BẢNG TIN & ĐĂNG BÀI ====================
         async function renderFeedView() {
             const container = document.getElementById('view-feed');
             container.innerHTML = `
@@ -887,10 +874,11 @@
                 const data = await apiFetch('/api/posts?mode=' + feedTab);
                 const listEl = document.getElementById('feed-posts-list');
                 if (!listEl) return;
-                data.posts.forEach(p => { postCache[p.id] = p; });
+                const posts = Array.isArray(data.posts) ? data.posts.filter(Boolean) : [];
+                posts.forEach(p => { if (p && p.id) postCache[p.id] = p; });
 
-                if (data.posts.length > 0) {
-                    listEl.innerHTML = data.posts.map(p => buildPostCardHTML(p)).join('');
+                if (posts.length > 0) {
+                    listEl.innerHTML = posts.map(p => buildPostCardHTML(p)).join('');
                 } else {
                     listEl.innerHTML = feedTab === 'for_you'
                         ? `<div class="bg-white rounded-3xl border border-slate-200/80 p-8 sm:p-10 text-center space-y-4 shadow-sm">
@@ -930,7 +918,7 @@
 
             return `
                 <div class="flex gap-3">
-                    <img src="${currentUser.avatar}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
+                    <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
                     <div class="flex-1 min-w-0 relative">
                         <textarea id="${prefix}-composer-text" rows="3"
                                   oninput="handleComposerMentionInput('${prefix}', this)"
@@ -1006,11 +994,11 @@
                     if (!res.users || res.users.length === 0) { popup.classList.add('hidden'); return; }
                     popup.classList.remove('hidden');
                     popup.innerHTML = res.users.map(u => `
-                        <button type="button" onclick="insertMention('${prefix}', '${u.username}')" class="w-full p-2 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left">
-                            <img src="${u.avatar}" class="w-7 h-7 rounded-full">
+                        <button type="button" onclick="insertMention('${prefix}', '${escapeHtml(u.username)}')" class="w-full p-2 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left">
+                            <img src="${u.avatar || DEFAULT_AVATAR}" class="w-7 h-7 rounded-full">
                             <div>
                                 <div class="text-xs font-bold text-slate-800">${escapeHtml(u.displayName)}</div>
-                                <div class="text-[11px] text-slate-500">@${u.username}</div>
+                                <div class="text-[11px] text-slate-500">@${escapeHtml(u.username)}</div>
                             </div>
                         </button>
                     `).join('');
@@ -1096,7 +1084,7 @@
         function openComposeModal(editId = null) {
             if (editId && postCache[editId]) {
                 const post = postCache[editId];
-                composerImages = [...post.images];
+                composerImages = [...(post.images || [])];
                 composerShowPoll = false;
                 document.getElementById('compose-modal-title').textContent = 'Chỉnh sửa bài viết';
                 document.getElementById('compose-modal-body').innerHTML = buildComposerHTML('modal', post);
@@ -1119,19 +1107,20 @@
             modal.classList.remove('flex');
         }
 
-        // ==================== THẺ BÀI VIẾT & TƯƠNG TÁC ====================
         function buildPostCardHTML(post, isPinnedOnProfile = false) {
+            if (!post || !post.id) return '';
             postCache[post.id] = post;
-            const author = post.author;
+            const author = safeAuthor(post.author);
             const isOwn = post.authorId === currentUser.id;
+            const images = Array.isArray(post.images) ? post.images : [];
 
             let imagesHtml = '';
-            if (post.images && post.images.length > 0) {
-                const cols = post.images.length === 1 ? 'grid-cols-1' : 'grid-cols-2';
+            if (images.length > 0) {
+                const cols = images.length === 1 ? 'grid-cols-1' : 'grid-cols-2';
                 imagesHtml = `
                     <div class="grid ${cols} gap-2 mt-3">
-                        ${post.images.map(img => `
-                            <div onclick="openLightbox('${img}')" class="rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 cursor-zoom-in ${post.images.length === 1 ? 'max-h-96' : 'h-52'}">
+                        ${images.map(img => `
+                            <div onclick="openLightbox('${img}')" class="rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 cursor-zoom-in ${images.length === 1 ? 'max-h-96' : 'h-52'}">
                                 <img src="${img}" class="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-300">
                             </div>
                         `).join('')}
@@ -1140,13 +1129,13 @@
             }
 
             let pollHtml = '';
-            if (post.poll) {
-                const totalVotes = post.poll.options.reduce((sum, o) => sum + (o.votes || []).length, 0);
-                const myVotedOpt = post.poll.options.find(o => (o.votes || []).includes(currentUser.id));
+            if (post.poll && Array.isArray(post.poll.options)) {
+                const totalVotes = post.poll.options.reduce((sum, o) => sum + ((o && o.votes) ? o.votes.length : 0), 0);
+                const myVotedOpt = post.poll.options.find(o => o && (o.votes || []).includes(currentUser.id));
                 pollHtml = `
                     <div class="mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-2.5">
                         <div class="text-xs font-bold text-slate-800 flex items-center justify-between">
-                            <span><i class="fa-solid fa-square-poll-vertical text-sunset-500 mr-1.5"></i>${escapeHtml(post.poll.question)}</span>
+                            <span><i class="fa-solid fa-square-poll-vertical text-sunset-500 mr-1.5"></i>${escapeHtml(post.poll.question || 'Thăm dò ý kiến')}</span>
                             <span class="text-slate-400 font-medium">${totalVotes} lượt bình chọn</span>
                         </div>
                         <div class="space-y-2">
@@ -1228,13 +1217,13 @@
                     <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs sm:text-sm text-slate-500">
                         <div class="flex items-center gap-1 sm:gap-3">
                             <button onclick="toggleLikePost('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-rose-50 flex items-center gap-1.5 ${post.isLiked ? 'text-rose-500 font-bold' : 'hover:text-rose-500'}">
-                                <i class="fa-${post.isLiked ? 'solid' : 'regular'} fa-heart ${post.isLiked ? 'animate-pop' : ''}"></i><span>${post.likesCount}</span>
+                                <i class="fa-${post.isLiked ? 'solid' : 'regular'} fa-heart ${post.isLiked ? 'animate-pop' : ''}"></i><span>${post.likesCount || 0}</span>
                             </button>
                             <button onclick="openCommentsModal('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-brand-50 hover:text-brand-600 flex items-center gap-1.5">
-                                <i class="fa-regular fa-comment-dots"></i><span>${post.commentCount}</span>
+                                <i class="fa-regular fa-comment-dots"></i><span>${post.commentCount || 0}</span>
                             </button>
                             <button onclick="toggleRepost('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-emerald-50 flex items-center gap-1.5 ${post.isReposted ? 'text-brand-600 font-bold' : 'hover:text-brand-600'}">
-                                <i class="fa-solid fa-retweet"></i><span>${post.repostsCount}</span>
+                                <i class="fa-solid fa-retweet"></i><span>${post.repostsCount || 0}</span>
                             </button>
                         </div>
                         <button onclick="toggleBookmark('${post.id}')" class="px-2.5 py-1.5 rounded-xl hover:bg-slate-100 ${post.isBookmarked ? 'text-brand-600' : ''}">
@@ -1288,7 +1277,6 @@
             renderCurrentRoute();
         }
 
-        // ==================== BÌNH LUẬN PHÂN CẤP ====================
         async function openCommentsModal(postId) {
             activeCommentsPostId = postId;
             replyToCommentId = null;
@@ -1311,8 +1299,9 @@
             try {
                 const res = await apiFetch(`/api/posts/${activeCommentsPostId}/comments`);
                 const comments = Array.isArray(res.comments) ? res.comments.filter(Boolean) : [];
-                const post = res.post || postCache[activeCommentsPostId] || { id: activeCommentsPostId, authorId: '', content: '', pinnedCommentId: null, author: {} };
-                const pAuthor = post.author || {};
+                const rawPost = res.post || postCache[activeCommentsPostId] || { id: activeCommentsPostId, authorId: '', content: '', pinnedCommentId: null, author: {} };
+                const post = { ...rawPost, author: safeAuthor(rawPost.author) };
+
                 const rootComments = comments.filter(c => !c.parentId).sort((a, b) => {
                     if (post.pinnedCommentId === a.id) return -1;
                     if (post.pinnedCommentId === b.id) return 1;
@@ -1322,10 +1311,10 @@
                 contentEl.innerHTML = `
                     <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
                         <div class="flex items-center gap-2.5 mb-2">
-                            <img src="${escapeHtml(pAuthor.avatar || '')}" class="w-8 h-8 rounded-full object-cover bg-slate-200">
+                            <img src="${post.author.avatar}" class="w-8 h-8 rounded-full object-cover bg-slate-200">
                             <div>
-                                <span class="font-bold text-sm text-slate-900">${escapeHtml(pAuthor.displayName || pAuthor.username || 'Thành viên')}</span>
-                                <span class="text-xs text-slate-500 ml-1">@${escapeHtml(pAuthor.username || 'user')}</span>
+                                <span class="font-bold text-sm text-slate-900">${escapeHtml(post.author.displayName)}</span>
+                                <span class="text-xs text-slate-500 ml-1">@${post.author.username}</span>
                             </div>
                         </div>
                         <p class="text-sm text-slate-700 leading-relaxed">${formatPostContent(post.content || '')}</p>
@@ -1336,7 +1325,9 @@
                     </div>
                 `;
 
-                const replyTarget = replyToCommentId ? comments.find(c => c.id === replyToCommentId) : null;
+                const rawReplyTarget = replyToCommentId ? comments.find(c => c.id === replyToCommentId) : null;
+                const replyTarget = rawReplyTarget ? { ...rawReplyTarget, author: safeAuthor(rawReplyTarget.author) } : null;
+
                 document.getElementById('comments-modal-footer').innerHTML = `
                     ${replyTarget ? `
                         <div class="flex items-center justify-between text-xs text-brand-700 bg-brand-50 px-3 py-1.5 rounded-xl mb-2">
@@ -1345,7 +1336,7 @@
                         </div>
                     ` : ''}
                     <form onsubmit="submitComment(event)" class="flex items-center gap-2.5">
-                        <img src="${currentUser.avatar}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200">
+                        <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200">
                         <input id="comment-input" type="text" required placeholder="${replyTarget ? 'Trả lời @' + replyTarget.author.username + '...' : 'Viết bình luận của bạn...'}"
                                class="flex-1 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 focus:border-brand-500 outline-none text-sm">
                         <button type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
@@ -1356,22 +1347,23 @@
         }
 
         function buildCommentThreadHTML(c, allComments, post) {
+            const cAuthor = safeAuthor(c.author);
             const isPinned = post.pinnedCommentId === c.id;
-            const isPostOwner = post.authorId === currentUser.id;
+            const isPostOwner = post.authorId && post.authorId === currentUser.id;
             const replies = allComments.filter(r => r.parentId === c.id);
 
             return `
                 <div class="space-y-2.5">
                     <div class="flex items-start gap-2.5 ${isPinned ? 'p-3 rounded-2xl bg-amber-50/70 border border-amber-200' : ''}">
-                        <button onclick="closeCommentsModal(); navigateTo('/u/${c.author.username}')" class="shrink-0">
-                            <img src="${c.author.avatar}" class="w-8 h-8 rounded-full border border-slate-200">
+                        <button onclick="closeCommentsModal(); navigateTo('/u/${cAuthor.username}')" class="shrink-0">
+                            <img src="${cAuthor.avatar}" class="w-8 h-8 rounded-full border border-slate-200">
                         </button>
                         <div class="flex-1 min-w-0">
                             ${isPinned ? `<div class="text-[10px] font-bold text-amber-700 mb-1"><i class="fa-solid fa-thumbtack mr-1"></i>Bình luận được tác giả ghim</div>` : ''}
                             <div class="bg-slate-100 rounded-2xl px-3.5 py-2.5 inline-block max-w-full">
-                                <span class="font-bold text-xs text-slate-900">${escapeHtml(c.author.displayName)}</span>
-                                <span class="text-[11px] text-slate-500 ml-1">@${c.author.username}</span>
-                                <p class="text-xs sm:text-sm text-slate-800 mt-0.5 break-words">${formatPostContent(c.content)}</p>
+                                <span class="font-bold text-xs text-slate-900">${escapeHtml(cAuthor.displayName)}</span>
+                                <span class="text-[11px] text-slate-500 ml-1">@${cAuthor.username}</span>
+                                <p class="text-xs sm:text-sm text-slate-800 mt-0.5 break-words">${formatPostContent(c.content || '')}</p>
                             </div>
                             <div class="flex items-center gap-3 mt-1 px-1 text-[11px] text-slate-500 font-semibold">
                                 <span>${timeAgo(c.createdAt)}</span>
@@ -1382,22 +1374,25 @@
                     </div>
                     ${replies.length > 0 ? `
                         <div class="pl-8 sm:pl-10 space-y-2 border-l-2 border-slate-100 ml-4">
-                            ${replies.map(r => `
-                                <div class="flex items-start gap-2">
-                                    <img src="${r.author.avatar}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0">
-                                    <div class="flex-1 min-w-0">
-                                        <div class="bg-slate-100/80 rounded-2xl px-3 py-2 inline-block max-w-full">
-                                            <span class="font-bold text-xs text-slate-900">${escapeHtml(r.author.displayName)}</span>
-                                            <span class="text-[11px] text-slate-500 ml-1">@${r.author.username}</span>
-                                            <p class="text-xs sm:text-sm text-slate-800 mt-0.5 break-words">${formatPostContent(r.content)}</p>
-                                        </div>
-                                        <div class="flex items-center gap-3 mt-0.5 px-1 text-[11px] text-slate-400 font-semibold">
-                                            <span>${timeAgo(r.createdAt)}</span>
-                                            <button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
+                            ${replies.map(r => {
+                                const rAuthor = safeAuthor(r.author);
+                                return `
+                                    <div class="flex items-start gap-2">
+                                        <img src="${rAuthor.avatar}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0">
+                                        <div class="flex-1 min-w-0">
+                                            <div class="bg-slate-100/80 rounded-2xl px-3 py-2 inline-block max-w-full">
+                                                <span class="font-bold text-xs text-slate-900">${escapeHtml(rAuthor.displayName)}</span>
+                                                <span class="text-[11px] text-slate-500 ml-1">@${rAuthor.username}</span>
+                                                <p class="text-xs sm:text-sm text-slate-800 mt-0.5 break-words">${formatPostContent(r.content || '')}</p>
+                                            </div>
+                                            <div class="flex items-center gap-3 mt-0.5 px-1 text-[11px] text-slate-400 font-semibold">
+                                                <span>${timeAgo(r.createdAt)}</span>
+                                                <button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            `).join('')}
+                                `;
+                            }).join('')}
                         </div>
                     ` : ''}
                 </div>
@@ -1422,7 +1417,6 @@
             renderCurrentRoute();
         }
 
-        // ==================== KHÁM PHÁ (GIỮ FOCUS Ô TÌM KIẾM) & ĐÃ LƯU ====================
         let exploreSearchTimer = null;
         async function renderExploreView() {
             const container = document.getElementById('view-explore');
@@ -1460,10 +1454,11 @@
 
                 const tagsBar = document.getElementById('explore-tags-bar');
                 if (tagsBar) {
+                    const tags = Array.isArray(tagsRes.hashtags) ? tagsRes.hashtags : [];
                     tagsBar.innerHTML = `
                         <button onclick="exploreFilterTag=''; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag === '' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Tất cả</button>
-                        ${tagsRes.hashtags.map(h => `
-                            <button onclick="exploreFilterTag='${h.tag}'; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag.toLowerCase() === h.tag.toLowerCase() ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}">
+                        ${tags.map(h => `
+                            <button onclick="exploreFilterTag='${escapeHtml(h.tag)}'; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag.toLowerCase() === String(h.tag).toLowerCase() ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}">
                                 ${escapeHtml(h.tag)} (${h.count})
                             </button>
                         `).join('')}
@@ -1472,18 +1467,23 @@
 
                 const area = document.getElementById('explore-results-area');
                 if (!area) return;
+                const users = Array.isArray(searchRes.users) ? searchRes.users : [];
+                const posts = Array.isArray(postsRes.posts) ? postsRes.posts : [];
+
                 area.innerHTML = `
-                    ${searchRes.users.length > 0 ? `
+                    ${users.length > 0 ? `
                         <div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-3">
                             <h3 class="font-bold text-sm text-slate-700">Thành viên khớp tìm kiếm</h3>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                ${searchRes.users.map(u => `
+                                ${users.map(u => {
+                                    const su = safeAuthor(u);
+                                    return `
                                     <div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
-                                        <button onclick="navigateTo('/u/${u.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
-                                            <img src="${u.avatar}" class="w-10 h-10 rounded-full shrink-0">
+                                        <button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
+                                            <img src="${su.avatar}" class="w-10 h-10 rounded-full shrink-0">
                                             <div class="min-w-0">
-                                                <div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</div>
-                                                <div class="text-xs text-slate-500 truncate">@${u.username}</div>
+                                                <div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div>
+                                                <div class="text-xs text-slate-500 truncate">@${su.username}</div>
                                             </div>
                                         </button>
                                         ${u.id !== currentUser.id ? `
@@ -1492,12 +1492,12 @@
                                             </button>
                                         ` : ''}
                                     </div>
-                                `).join('')}
+                                `; }).join('')}
                             </div>
                         </div>
                     ` : ''}
                     <div class="space-y-4">
-                        ${postsRes.posts.length > 0 ? postsRes.posts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">Chưa có bài viết nào phù hợp.</div>`}
+                        ${posts.length > 0 ? posts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">Chưa có bài viết nào phù hợp.</div>`}
                     </div>
                 `;
             } catch {}
@@ -1506,29 +1506,32 @@
         async function renderSavedView() {
             const container = document.getElementById('view-saved');
             const { posts } = await apiFetch('/api/posts?saved=1');
+            const list = Array.isArray(posts) ? posts : [];
             container.innerHTML = `
                 <div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm flex items-center justify-between">
                     <div>
                         <h2 class="font-display font-bold text-xl text-slate-900">Bài viết đã lưu</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Danh sách riêng tư (${posts.length} bài)</p>
+                        <p class="text-xs text-slate-500 mt-0.5">Danh sách riêng tư (${list.length} bài)</p>
                     </div>
                     <i class="fa-solid fa-bookmark text-2xl text-brand-600"></i>
                 </div>
                 <div class="space-y-4">
-                    ${posts.length > 0 ? posts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">Bạn chưa lưu bài viết nào.</div>`}
+                    ${list.length > 0 ? list.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">Bạn chưa lưu bài viết nào.</div>`}
                 </div>
             `;
         }
 
-        // ==================== TRANG CÁ NHÂN (/u/username) ====================
         async function renderProfileView(username) {
             const container = document.getElementById('view-profile');
             try {
-                const { user, posts, likedPosts } = await apiFetch('/api/users/' + encodeURIComponent(username));
+                const { user: rawUser, posts: rawPosts, likedPosts: rawLiked } = await apiFetch('/api/users/' + encodeURIComponent(username));
+                const user = { ...rawUser, ...safeAuthor(rawUser) };
+                const posts = Array.isArray(rawPosts) ? rawPosts : [];
+                const likedPosts = Array.isArray(rawLiked) ? rawLiked : [];
                 const isOwn = user.id === currentUser.id;
                 const pinnedPost = user.pinnedPostId ? posts.find(p => p.id === user.pinnedPostId) : null;
                 const regularPosts = posts.filter(p => !pinnedPost || p.id !== pinnedPost.id);
-                const mediaPosts = posts.filter(p => p.images && p.images.length > 0);
+                const mediaPosts = posts.filter(p => Array.isArray(p.images) && p.images.length > 0);
 
                 let tabHtml = '';
                 if (user.isBlocked) {
@@ -1564,10 +1567,10 @@
                                 <span class="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-xs font-bold"><i class="fa-solid fa-award mr-1 text-sunset-500"></i>${escapeHtml(user.badge)}</span>
                             </div>
                             <p class="text-sm text-slate-500 font-medium">@${user.username}</p>
-                            <p class="mt-3 text-sm text-slate-700 leading-relaxed">${escapeHtml(user.bio)}</p>
+                            <p class="mt-3 text-sm text-slate-700 leading-relaxed">${escapeHtml(user.bio || '')}</p>
                             <div class="mt-4 flex items-center gap-6 text-sm">
-                                <div><strong class="text-slate-900">${user.followingCount}</strong> <span class="text-slate-500">Đang theo dõi</span></div>
-                                <div><strong class="text-slate-900">${user.followersCount}</strong> <span class="text-slate-500">Người theo dõi</span></div>
+                                <div><strong class="text-slate-900">${user.followingCount || 0}</strong> <span class="text-slate-500">Đang theo dõi</span></div>
+                                <div><strong class="text-slate-900">${user.followersCount || 0}</strong> <span class="text-slate-500">Người theo dõi</span></div>
                                 <div><strong class="text-slate-900">${posts.length}</strong> <span class="text-slate-500">Bài viết</span></div>
                             </div>
                         </div>
@@ -1585,8 +1588,8 @@
         }
 
         function openEditProfileModal() {
-            document.getElementById('ep-name').value = currentUser.displayName;
-            document.getElementById('ep-bio').value = currentUser.bio;
+            document.getElementById('ep-name').value = currentUser.displayName || '';
+            document.getElementById('ep-bio').value = currentUser.bio || '';
             document.getElementById('ep-avatar-file').value = '';
             const modal = document.getElementById('edit-profile-modal');
             modal.classList.remove('hidden');
@@ -1615,7 +1618,7 @@
                     })
                 });
                 currentUser = res.user;
-                document.getElementById('sidebar-user-avatar').src = currentUser.avatar;
+                document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
                 document.getElementById('sidebar-user-name').textContent = currentUser.displayName;
                 closeEditProfileModal();
                 renderProfileView(currentUser.username);
@@ -1623,20 +1626,20 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
 
-        // ==================== TRUNG TÂM THÔNG BÁO (GỘP NHÓM) ====================
         function formatGroupedActors(actors) {
-            if (!actors || actors.length === 0) return 'Ai đó';
-            if (actors.length === 1) return `<strong>${escapeHtml(actors[0].displayName)}</strong>`;
-            if (actors.length === 2) return `<strong>${escapeHtml(actors[0].displayName)}</strong> và <strong>${escapeHtml(actors[1].displayName)}</strong>`;
-            return `<strong>${escapeHtml(actors[0].displayName)}</strong>, <strong>${escapeHtml(actors[1].displayName)}</strong> và <strong>${actors.length - 2} người khác</strong>`;
+            const list = Array.isArray(actors) ? actors.map(safeAuthor) : [];
+            if (list.length === 0) return 'Ai đó';
+            if (list.length === 1) return `<strong>${escapeHtml(list[0].displayName)}</strong>`;
+            if (list.length === 2) return `<strong>${escapeHtml(list[0].displayName)}</strong> và <strong>${escapeHtml(list[1].displayName)}</strong>`;
+            return `<strong>${escapeHtml(list[0].displayName)}</strong>, <strong>${escapeHtml(list[1].displayName)}</strong> và <strong>${list.length - 2} người khác</strong>`;
         }
 
         async function renderNotificationsView() {
             const container = document.getElementById('view-notifications');
             const { notifications } = await apiFetch('/api/notifications');
-            notificationsCache = notifications;
+            notificationsCache = Array.isArray(notifications) ? notifications : [];
 
-            let list = notifications;
+            let list = notificationsCache;
             if (notifTab === 'interaction') list = list.filter(n => ['like', 'comment', 'repost', 'mention'].includes(n.type));
             if (notifTab === 'connection') list = list.filter(n => n.type === 'follow');
 
@@ -1662,19 +1665,21 @@
                 </div>
                 <div class="bg-white rounded-3xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-sm">
                     ${list.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">Chưa có thông báo nào.</div>` : ''}
-                    ${list.map(n => `
+                    ${list.map(n => {
+                        const firstActor = safeAuthor((n.actors && n.actors[0]) || {});
+                        return `
                         <button onclick="handleNotificationClick('${n.id}')" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors ${n.isRead ? '' : 'bg-brand-50/40'}">
                             <div class="relative shrink-0">
-                                <img src="${n.actors[0].avatar}" class="w-11 h-11 rounded-full border border-slate-200">
+                                <img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200">
                                 <span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || ''}</span>
                             </div>
                             <div class="flex-1 min-w-0">
-                                <p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text)}</p>
+                                <p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')}</p>
                                 <span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)}</span>
                             </div>
                             ${!n.isRead ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0 mt-2"></span>` : ''}
                         </button>
-                    `).join('')}
+                    `; }).join('')}
                 </div>
             `;
         }
@@ -1684,8 +1689,9 @@
             if (!n) return;
             await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST', body: JSON.stringify({ ids: n.notificationIds }) });
             refreshBadges();
+            const firstActor = safeAuthor((n.actors && n.actors[0]) || {});
             if (n.postId) openCommentsModal(n.postId);
-            else if (n.actors[0]) navigateTo('/u/' + n.actors[0].username);
+            else if (firstActor.username) navigateTo('/u/' + firstActor.username);
             renderNotificationsView();
         }
 
@@ -1696,13 +1702,12 @@
             showToast('Đã đánh dấu đọc tất cả thông báo.');
         }
 
-        // ==================== NHẮN TIN TRỰC TIẾP 1-1 (REALTIME) ====================
         async function renderMessagesView() {
             const container = document.getElementById('view-messages');
             const { conversations } = await apiFetch('/api/conversations');
-            conversationsCache = conversations;
-            if (!activeConversationId && conversations.length > 0) activeConversationId = conversations[0].id;
-            const activeConv = conversations.find(c => c.id === activeConversationId);
+            conversationsCache = Array.isArray(conversations) ? conversations : [];
+            if (!activeConversationId && conversationsCache.length > 0) activeConversationId = conversationsCache[0].id;
+            const activeConv = conversationsCache.find(c => c.id === activeConversationId);
 
             if (activeConv && activeConv.unreadCount > 0) {
                 apiFetch(`/api/conversations/${activeConv.id}/seen`, { method: 'POST' }).catch(() => {});
@@ -1710,8 +1715,8 @@
                 refreshBadges();
             }
 
-            const partner = activeConv ? activeConv.partner : null;
-            const isPartnerOnline = partner ? onlineUserIds.has(partner.id) : false;
+            const partner = activeConv ? safeAuthor(activeConv.partner) : null;
+            const isPartnerOnline = partner && partner.id ? onlineUserIds.has(partner.id) : false;
 
             container.innerHTML = `
                 <div class="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-8.5rem)] lg:h-[calc(100vh-3rem)]">
@@ -1721,26 +1726,27 @@
                             <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 text-[11px] font-bold">Realtime</span>
                         </div>
                         <div class="flex-1 overflow-y-auto divide-y divide-slate-50">
-                            ${conversations.length === 0 ? `
+                            ${conversationsCache.length === 0 ? `
                                 <div class="p-6 text-center text-xs text-slate-400 space-y-2">
                                     <p>Chưa có cuộc trò chuyện nào.</p>
                                     <p>Khi có thành viên khác tham gia, bạn có thể vào trang cá nhân của họ và bấm <strong>Nhắn tin</strong>.</p>
                                 </div>` : ''}
-                            ${conversations.map(c => {
-                                const online = onlineUserIds.has(c.partner.id);
+                            ${conversationsCache.map(c => {
+                                const cp = safeAuthor(c.partner);
+                                const online = cp.id ? onlineUserIds.has(cp.id) : false;
                                 return `
                                     <button onclick="activeConversationId='${c.id}'; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}">
                                         <div class="relative shrink-0">
-                                            <img src="${c.partner.avatar}" class="w-11 h-11 rounded-full border border-slate-200">
+                                            <img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200">
                                             ${online ? `<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
                                         </div>
                                         <div class="flex-1 min-w-0">
                                             <div class="flex items-center justify-between">
-                                                <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(c.partner.displayName)}</span>
+                                                <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</span>
                                                 <span class="text-[10px] text-slate-400">${c.lastMessage ? timeAgo(c.lastMessage.createdAt) : ''}</span>
                                             </div>
                                             <p class="text-xs truncate ${c.unreadCount > 0 ? 'font-bold text-slate-900' : 'text-slate-500'}">
-                                                ${c.lastMessage ? (c.lastMessage.image ? '📷 Đã gửi ảnh' : escapeHtml(c.lastMessage.text)) : 'Bắt đầu trò chuyện'}
+                                                ${c.lastMessage ? (c.lastMessage.image ? '📷 Đã gửi ảnh' : escapeHtml(c.lastMessage.text || '')) : 'Bắt đầu trò chuyện'}
                                             </p>
                                         </div>
                                         ${c.unreadCount > 0 ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0"></span>` : ''}
@@ -1769,7 +1775,7 @@
                                 <button onclick="navigateTo('/u/${partner.username}')" class="text-xs font-bold text-slate-500 hover:text-brand-600">Hồ sơ</button>
                             </div>
                             <div id="chat-messages-scroll" class="flex-1 overflow-y-auto p-4 space-y-3">
-                                ${activeConv.messages.map((m, idx) => {
+                                ${(activeConv.messages || []).map((m, idx) => {
                                     const isMine = m.senderId === currentUser.id;
                                     const isLastMine = isMine && idx === activeConv.messages.length - 1;
                                     return `
@@ -1852,7 +1858,6 @@
             if (urls[0]) socket.emit('chat:send', { conversationId: activeConversationId, text: '', image: urls[0] });
         }
 
-        // ==================== CHẶN, BÁO CÁO & ADMIN ====================
         function openReportModal(postId) {
             reportingPostId = postId;
             document.getElementById('report-note').value = '';
@@ -1889,15 +1894,18 @@
 
         async function openBlockedUsersModal() {
             const { users } = await apiFetch('/api/users/me/blocked');
+            const list = Array.isArray(users) ? users : [];
             const listEl = document.getElementById('blocked-users-list');
-            listEl.innerHTML = users.length === 0
+            listEl.innerHTML = list.length === 0
                 ? `<p class="text-sm text-slate-400 text-center py-6">Bạn chưa chặn tài khoản nào.</p>`
-                : users.map(u => `
+                : list.map(u => {
+                    const bu = safeAuthor(u);
+                    return `
                     <div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between">
-                        <div class="flex items-center gap-2.5"><img src="${u.avatar}" class="w-9 h-9 rounded-full"><div><div class="font-bold text-sm">${escapeHtml(u.displayName)}</div><div class="text-xs text-slate-500">@${u.username}</div></div></div>
+                        <div class="flex items-center gap-2.5"><img src="${bu.avatar}" class="w-9 h-9 rounded-full"><div><div class="font-bold text-sm">${escapeHtml(bu.displayName)}</div><div class="text-xs text-slate-500">@${bu.username}</div></div></div>
                         <button onclick="blockUser('${u.id}').then(openBlockedUsersModal)" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold">Bỏ chặn</button>
                     </div>
-                `).join('');
+                `; }).join('');
             const modal = document.getElementById('blocked-modal');
             modal.classList.remove('hidden');
             modal.classList.add('flex');
@@ -1911,28 +1919,29 @@
         async function renderAdminView() {
             const container = document.getElementById('view-admin');
             const { reports, stats } = await apiFetch('/api/admin/reports');
-            document.getElementById('nav-admin-badge').textContent = stats.pendingCount;
+            const list = Array.isArray(reports) ? reports : [];
+            document.getElementById('nav-admin-badge').textContent = stats.pendingCount || 0;
 
             container.innerHTML = `
                 <div class="bg-gradient-to-r from-indigo-600 to-brand-600 text-white rounded-3xl p-6 shadow-md">
                     <span class="px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-bold uppercase tracking-wider">Admin Dashboard</span>
                     <h2 class="font-display font-extrabold text-2xl mt-2">Quản trị &amp; Kiểm duyệt An toàn</h2>
                     <div class="grid grid-cols-3 gap-3 mt-4 text-center">
-                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.pendingCount}</div><div class="text-[11px]">Báo cáo chờ duyệt</div></div>
-                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.hiddenPostsCount}</div><div class="text-[11px]">Bài đã ẩn</div></div>
-                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.bannedUsersCount}</div><div class="text-[11px]">Tài khoản đã khóa</div></div>
+                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.pendingCount || 0}</div><div class="text-[11px]">Báo cáo chờ duyệt</div></div>
+                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.hiddenPostsCount || 0}</div><div class="text-[11px]">Bài đã ẩn</div></div>
+                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.bannedUsersCount || 0}</div><div class="text-[11px]">Tài khoản đã khóa</div></div>
                     </div>
                 </div>
                 <div class="space-y-3">
-                    ${reports.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có báo cáo vi phạm nào.</div>` : ''}
-                    ${reports.map(r => `
+                    ${list.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có báo cáo vi phạm nào.</div>` : ''}
+                    ${list.map(r => `
                         <div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
                             <div class="flex items-center justify-between">
                                 <span class="px-3 py-1 rounded-full text-xs font-bold ${r.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}">${r.status === 'pending' ? 'Chờ xử lý' : 'Đã xử lý'}</span>
                                 <span class="text-xs text-slate-400">${timeAgo(r.createdAt)}</span>
                             </div>
-                            <div class="text-sm"><strong class="text-rose-600">Lý do: ${escapeHtml(r.reason)}</strong><p class="text-xs text-slate-500">Người báo cáo: @${r.reporterUsername} ${r.note ? '• ' + escapeHtml(r.note) : ''}</p></div>
-                            ${r.post ? `<div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"><div class="font-bold">@${r.postAuthor?.username || ''} ${r.post.isHidden ? '(ĐÃ ẨN)' : ''}</div><p class="text-slate-600 mt-1">${escapeHtml(r.post.content)}</p></div>` : ''}
+                            <div class="text-sm"><strong class="text-rose-600">Lý do: ${escapeHtml(r.reason)}</strong><p class="text-xs text-slate-500">Người báo cáo: @${escapeHtml(r.reporterUsername || 'user')} ${r.note ? '• ' + escapeHtml(r.note) : ''}</p></div>
+                            ${r.post ? `<div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"><div class="font-bold">@${escapeHtml(r.postAuthor?.username || '')} ${r.post.isHidden ? '(ĐÃ ẨN)' : ''}</div><p class="text-slate-600 mt-1">${escapeHtml(r.post.content || '')}</p></div>` : ''}
                             ${r.status === 'pending' ? `
                                 <div class="flex flex-wrap gap-2 pt-2">
                                     ${r.post ? `<button onclick="adminAction('${r.id}', 'hide_post')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold">Ẩn bài vi phạm</button>` : ''}
@@ -1952,29 +1961,33 @@
             renderAdminView();
         }
 
-        // ==================== CỘT PHẢI & TIỆN ÍCH ====================
         async function renderRightSidebar() {
             try {
                 const [tagsRes, usersRes] = await Promise.all([apiFetch('/api/hashtags/trending'), apiFetch('/api/users/suggestions')]);
-                document.getElementById('trending-hashtags-list').innerHTML = tagsRes.hashtags.length
-                    ? tagsRes.hashtags.map((item, idx) => `
-                        <button onclick="exploreFilterTag='${item.tag}'; navigateTo('/explore')" class="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left">
+                const tags = Array.isArray(tagsRes.hashtags) ? tagsRes.hashtags : [];
+                const users = Array.isArray(usersRes.users) ? usersRes.users : [];
+
+                document.getElementById('trending-hashtags-list').innerHTML = tags.length
+                    ? tags.map((item, idx) => `
+                        <button onclick="exploreFilterTag='${escapeHtml(item.tag)}'; navigateTo('/explore')" class="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left">
                             <div><span class="text-[11px] text-slate-400 font-semibold block">Xu hướng #${idx + 1}</span><span class="font-bold text-sm text-slate-900">${escapeHtml(item.tag)}</span></div>
                             <span class="text-xs font-semibold text-slate-400">${item.count} bài</span>
                         </button>
                     `).join('')
                     : `<p class="text-xs text-slate-400 leading-relaxed">Chưa có #hashtag nào. Dùng dấu <strong>#</strong> trong bài viết để tạo chủ đề mới!</p>`;
 
-                document.getElementById('suggested-users-list').innerHTML = usersRes.users.length
-                    ? usersRes.users.map(u => `
+                document.getElementById('suggested-users-list').innerHTML = users.length
+                    ? users.map(u => {
+                        const su = safeAuthor(u);
+                        return `
                         <div class="flex items-center justify-between gap-2">
-                            <button onclick="navigateTo('/u/${u.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
-                                <img src="${u.avatar}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0">
-                                <div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</div><div class="text-xs text-slate-500 truncate">@${u.username}</div></div>
+                            <button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
+                                <img src="${su.avatar}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0">
+                                <div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div>
                             </button>
                             <button onclick="toggleFollow('${u.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${u.isFollowing ? 'bg-slate-100 text-slate-700' : 'bg-slate-900 hover:bg-brand-600 text-white'}">${u.isFollowing ? 'Đang theo dõi' : 'Theo dõi'}</button>
                         </div>
-                    `).join('')
+                    `; }).join('')
                     : `<p class="text-xs text-slate-400 leading-relaxed">Chưa có thành viên khác đăng ký. Khi bạn bè đăng nhập Google, họ sẽ hiển thị tại đây.</p>`;
             } catch {}
         }
@@ -1987,12 +2000,17 @@
             clearTimeout(quickSearchTimer);
             quickSearchTimer = setTimeout(async () => {
                 try {
-                    const { users, hashtags } = await apiFetch('/api/search?q=' + encodeURIComponent(q));
+                    const { users: rawUsers, hashtags: rawTags } = await apiFetch('/api/search?q=' + encodeURIComponent(q));
+                    const users = Array.isArray(rawUsers) ? rawUsers : [];
+                    const hashtags = Array.isArray(rawTags) ? rawTags : [];
                     dropdown.innerHTML = (!users.length && !hashtags.length)
                         ? `<div class="p-3 text-xs text-slate-400 text-center">Không tìm thấy gợi ý nào</div>`
                         : `
-                            ${hashtags.map(t => `<button onclick="exploreFilterTag='${t.tag}'; navigateTo('/explore'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-xs">#</div><div><div class="text-xs font-bold">${escapeHtml(t.tag)}</div><div class="text-[11px] text-slate-500">${t.count} bài</div></div></button>`).join('')}
-                            ${users.map(u => `<button onclick="navigateTo('/u/${u.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${u.avatar}" class="w-8 h-8 rounded-full"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(u.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${u.username}</div></div></button>`).join('')}
+                            ${hashtags.map(t => `<button onclick="exploreFilterTag='${escapeHtml(t.tag)}'; navigateTo('/explore'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-xs">#</div><div><div class="text-xs font-bold">${escapeHtml(t.tag)}</div><div class="text-[11px] text-slate-500">${t.count} bài</div></div></button>`).join('')}
+                            ${users.map(u => {
+                                const su = safeAuthor(u);
+                                return `<button onclick="navigateTo('/u/${su.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${su.avatar}" class="w-8 h-8 rounded-full"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${su.username}</div></div></button>`;
+                            }).join('')}
                         `;
                     dropdown.classList.remove('hidden');
                 } catch {}
@@ -2011,11 +2029,13 @@
                 const [notifs, convs] = await Promise.all([apiFetch('/api/notifications'), apiFetch('/api/conversations')]);
                 const nBadge = document.getElementById('nav-notif-badge');
                 const mNDot = document.getElementById('mobile-notif-dot');
-                nBadge.textContent = notifs.unreadCount;
-                nBadge.classList.toggle('hidden', notifs.unreadCount === 0);
-                mNDot.classList.toggle('hidden', notifs.unreadCount === 0);
+                const unreadN = notifs.unreadCount || 0;
+                nBadge.textContent = unreadN;
+                nBadge.classList.toggle('hidden', unreadN === 0);
+                mNDot.classList.toggle('hidden', unreadN === 0);
 
-                const msgUnread = convs.conversations.reduce((s, c) => s + c.unreadCount, 0);
+                const convList = Array.isArray(convs.conversations) ? convs.conversations : [];
+                const msgUnread = convList.reduce((s, c) => s + (c.unreadCount || 0), 0);
                 const mBadge = document.getElementById('nav-msg-badge');
                 const mMDot = document.getElementById('mobile-msg-dot');
                 mBadge.textContent = msgUnread;
@@ -2040,12 +2060,12 @@
         }
         function formatPostContent(rawText) {
             let safe = escapeHtml(rawText);
-            safe = safe.replace(/(#[a-zA-Z0-9_À-ỹ]+)/g, tag => `<button onclick="exploreFilterTag='${tag}'; navigateTo('/explore')" class="text-brand-600 font-semibold hover:underline">${tag}</button>`);
-            safe = safe.replace(/@([a-zA-Z0-9_]+)/g, (full, uname) => `<button onclick="navigateTo('/u/${uname}')" class="text-sunset-600 font-semibold hover:underline">${full}</button>`);
+            safe = safe.replace(/(#[a-zA-Z0-9_À-ỹ]+)/g, tag => `<button onclick="exploreFilterTag='${escapeHtml(tag)}'; navigateTo('/explore')" class="text-brand-600 font-semibold hover:underline">${tag}</button>`);
+            safe = safe.replace(/@([a-zA-Z0-9_]+)/g, (full, uname) => `<button onclick="navigateTo('/u/${escapeHtml(uname)}')" class="text-sunset-600 font-semibold hover:underline">${full}</button>`);
             return safe;
         }
         function timeAgo(ts) {
-            const s = Math.max(1, Math.floor((Date.now() - ts) / 1000));
+            const s = Math.max(1, Math.floor((Date.now() - (ts || Date.now())) / 1000));
             if (s < 60) return 'Vừa xong';
             const m = Math.floor(s / 60); if (m < 60) return `${m} phút trước`;
             const h = Math.floor(m / 60); if (h < 24) return `${h} giờ trước`;
