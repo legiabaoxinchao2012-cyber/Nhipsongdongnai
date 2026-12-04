@@ -68,10 +68,13 @@ export default {
 
       const tokenData = await tokenRes.json();
       if (!tokenData.access_token) {
-        return new Response("Không đổi được token từ Google.", {
-          status: 500,
-          headers: { "Content-Type": "text/plain; charset=utf-8" }
-        });
+        return new Response(
+          `Không đổi được token từ Google: ${JSON.stringify(tokenData)}`,
+          {
+            status: 500,
+            headers: { "Content-Type": "text/plain; charset=utf-8" }
+          }
+        );
       }
 
       // Lấy thông tin user từ Google
