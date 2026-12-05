@@ -67,7 +67,7 @@ export default {
         env.SESSION_SECRET ||
         env.GOOGLE_CLIENT_SECRET ||
         env.GOOGLE_CLIENT_ID ||
-        "nsdn-default-key"
+        "nsdn-clean-key"
       ).trim();
       return crypto.subtle.importKey(
         "raw",
@@ -138,10 +138,12 @@ export default {
         const parsed = JSON.parse(fromBase64Url(payloadB64));
         if (!parsed || (!parsed.email && !parsed.name && !parsed.id)) return null;
         if (parsed.exp && Number(parsed.exp) < Date.now()) return null;
+
         const email = String(parsed.email || "").trim();
         const displayName = String(parsed.name || email || parsed.id || "Thành viên").trim();
         const pic = String(parsed.picture || parsed.avatar || "").trim();
         const handle = makeHandle(email || displayName);
+
         return {
           ...parsed,
           id: String(parsed.id || email || "me"),
@@ -166,7 +168,7 @@ export default {
         .trim()
         .toLowerCase();
 
-    const colCache = globalThis.__nsdnColCache || (globalThis.__nsdnColCache = new Map());
+    const colCache = globalThis.__nsdnColCacheV5 || (globalThis.__nsdnColCacheV5 = new Map());
 
     const getTableColumns = async (db, tableName) => {
       if (!db || !tableName) return new Set();
@@ -232,11 +234,6 @@ export default {
       }
     };
 
-    const getClientIp = () =>
-      request.headers.get("CF-Connecting-IP") ||
-      request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-      "unknown";
-
     const isAdminUser = (user) => {
       if (!user?.email) return false;
       const emailLower = user.email.trim().toLowerCase();
@@ -247,45 +244,10 @@ export default {
       return envAdmins.includes(emailLower);
     };
 
-    const checkContentModeration = (text) => {
-      const clean = String(text || "").trim();
-      if (!clean) return { status: "approved", reason: "" };
-      const lower = clean.toLowerCase();
-      const badPatterns = [
-        "địt mẹ",
-        "đm",
-        "vl",
-        "cc",
-        "cl",
-        "óc chó",
-        "ngu si",
-        "nhà cái uy tín",
-        "tài xỉu",
-        "nổ hũ",
-        "kèo bóng"
-      ];
-      for (const word of badPatterns) {
-        if (
-          lower === word ||
-          new RegExp(
-            `(^|\\s|[^a-zA-ZÀ-ỹ0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|\\s|[^a-zA-ZÀ-ỹ0-9])`,
-            "i"
-          ).test(lower)
-        ) {
-          return { status: "flagged", reason: `Nội dung chứa từ ngữ cần kiểm duyệt (${word})` };
-        }
-      }
-      const linkMatches = clean.match(/https?:\/\/\S+/gi) || [];
-      if (linkMatches.length >= 3) {
-        return { status: "flagged", reason: "Bài viết chứa quá nhiều liên kết nghi ngờ spam" };
-      }
-      return { status: "approved", reason: "" };
-    };
-
-    const globalCache = globalThis.__nsdnSchemaReady || (globalThis.__nsdnSchemaReady = new Set());
+    const globalCache = globalThis.__nsdnSchemaReadyV5 || (globalThis.__nsdnSchemaReadyV5 = new Set());
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v4")) return;
+      if (!db || globalCache.has("v5")) return;
 
       const createStatements = [
         `CREATE TABLE IF NOT EXISTS posts (
@@ -301,8 +263,7 @@ export default {
           comments_count INTEGER NOT NULL DEFAULT 0,
           poll_question TEXT DEFAULT '',
           poll_options_json TEXT DEFAULT '[]',
-          status TEXT NOT NULL DEFAULT 'approved',
-          moderation_reason TEXT DEFAULT ''
+          status TEXT NOT NULL DEFAULT 'approved'
         )`,
         `CREATE TABLE IF NOT EXISTS poll_votes (
           id TEXT PRIMARY KEY,
@@ -318,8 +279,7 @@ export default {
           author_name TEXT DEFAULT '',
           author_email TEXT DEFAULT '',
           author_picture TEXT DEFAULT '',
-          created_at TEXT NOT NULL DEFAULT '',
-          status TEXT NOT NULL DEFAULT 'approved'
+          created_at TEXT NOT NULL DEFAULT ''
         )`,
         `CREATE TABLE IF NOT EXISTS post_reactions (
           id TEXT PRIMARY KEY,
@@ -334,7 +294,6 @@ export default {
           name TEXT DEFAULT '',
           bio TEXT DEFAULT '',
           picture TEXT DEFAULT '',
-          blocked INTEGER NOT NULL DEFAULT 0,
           updated_at TEXT NOT NULL DEFAULT ''
         )`,
         `CREATE TABLE IF NOT EXISTS user_follows (
@@ -371,19 +330,21 @@ export default {
           content TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT ''
         )`,
-        `CREATE TABLE IF NOT EXISTS content_reports (
+        `CREATE TABLE IF NOT EXISTS message_groups (
           id TEXT PRIMARY KEY,
-          reporter_key TEXT NOT NULL,
-          target_type TEXT NOT NULL DEFAULT 'post',
-          target_id TEXT NOT NULL DEFAULT '',
-          reason TEXT NOT NULL DEFAULT '',
-          status TEXT NOT NULL DEFAULT 'open',
+          name TEXT NOT NULL DEFAULT '',
+          creator_key TEXT NOT NULL DEFAULT '',
+          members_json TEXT NOT NULL DEFAULT '[]',
           created_at TEXT NOT NULL DEFAULT ''
         )`,
-        `CREATE TABLE IF NOT EXISTS rate_limits (
-          rate_key TEXT PRIMARY KEY,
-          window_start INTEGER NOT NULL DEFAULT 0,
-          hit_count INTEGER NOT NULL DEFAULT 0
+        `CREATE TABLE IF NOT EXISTS group_messages (
+          id TEXT PRIMARY KEY,
+          group_id TEXT NOT NULL,
+          sender_key TEXT NOT NULL,
+          sender_name TEXT DEFAULT '',
+          sender_picture TEXT DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT ''
         )`
       ];
 
@@ -398,72 +359,19 @@ export default {
       await ensureColumn(db, "posts", "poll_question", "TEXT DEFAULT ''");
       await ensureColumn(db, "posts", "poll_options_json", "TEXT DEFAULT '[]'");
       await ensureColumn(db, "posts", "status", "TEXT NOT NULL DEFAULT 'approved'");
-      await ensureColumn(db, "posts", "moderation_reason", "TEXT DEFAULT ''");
-
-      await ensureColumn(db, "comments", "status", "TEXT NOT NULL DEFAULT 'approved'");
-      await ensureColumn(db, "user_profiles", "blocked", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "user_profiles", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
 
-      globalCache.add("v4");
-    };
-
-    const checkRateLimit = async (actionName, userKey, maxHits = 30) => {
-      if (!env.DB) return true;
-      await ensureSchema(env.DB);
-      const actor = userKey || `ip:${getClientIp()}`;
-      const rateKey = `${actionName}:${actor}`;
-      const nowSec = Math.floor(Date.now() / 1000);
-      const windowSec = 60;
-
-      const row = await safeFirst(
-        env.DB,
-        `SELECT window_start, hit_count FROM rate_limits WHERE rate_key = ?1 LIMIT 1`,
-        [rateKey]
-      );
-
-      if (!row || nowSec - Number(row.window_start || 0) >= windowSec) {
-        await safeRun(
-          env.DB,
-          `INSERT INTO rate_limits (rate_key, window_start, hit_count) VALUES (?1, ?2, 1)
-           ON CONFLICT(rate_key) DO UPDATE SET window_start = excluded.window_start, hit_count = 1`,
-          [rateKey, nowSec]
-        );
-        return true;
-      }
-
-      const nextCount = Number(row.hit_count || 0) + 1;
-      if (nextCount > maxHits) return false;
-
-      await safeRun(env.DB, `UPDATE rate_limits SET hit_count = ?1 WHERE rate_key = ?2`, [
-        nextCount,
-        rateKey
-      ]);
-      return true;
-    };
-
-    const isUserBlocked = async (userKey) => {
-      if (!env.DB || !userKey) return false;
-      await ensureSchema(env.DB);
-      if (!(await hasColumn(env.DB, "user_profiles", "blocked"))) return false;
-      const conds = [];
-      if (await hasColumn(env.DB, "user_profiles", "user_key")) conds.push("LOWER(user_key) = ?1");
-      if (await hasColumn(env.DB, "user_profiles", "email")) conds.push("LOWER(email) = ?1");
-      if (!conds.length) return false;
-
-      const row = await safeFirst(
-        env.DB,
-        `SELECT blocked FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
-        [userKey.toLowerCase()]
-      );
-      return Number(row?.blocked || 0) === 1;
+      globalCache.add("v5");
     };
 
     const createNotification = async ({ recipientKey, actor, type, message, targetId = "" }) => {
       if (!env.DB || !recipientKey || !message) return;
+      const targetLower = String(recipientKey).trim().toLowerCase();
       const actorKey = getUserKey(actor);
-      if (actorKey && actorKey === recipientKey.toLowerCase()) return;
+      if (!targetLower || (actorKey && actorKey === targetLower)) return;
+
       await ensureSchema(env.DB);
       if (!(await hasColumn(env.DB, "notifications", "recipient_key"))) return;
 
@@ -473,7 +381,7 @@ export default {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)`,
         [
           crypto.randomUUID(),
-          recipientKey.toLowerCase(),
+          targetLower,
           actor?.name || actor?.email || "Thành viên",
           actor?.email || "",
           actor?.picture || "",
@@ -496,21 +404,29 @@ export default {
       return Boolean(!oEmail && uName && oName && uName === oName);
     };
 
-    if (url.pathname === "/debug-oauth") {
-      return jsonOk({
-        ok: true,
-        hasClientId: Boolean(env.GOOGLE_CLIENT_ID),
-        clientIdPreview: env.GOOGLE_CLIENT_ID
-          ? `${env.GOOGLE_CLIENT_ID.slice(0, 15)}...${env.GOOGLE_CLIENT_ID.slice(-28)}`
-          : null,
-        hasClientSecret: Boolean(env.GOOGLE_CLIENT_SECRET),
-        hasDB: Boolean(env.DB),
-        hasR2Media: Boolean(bucket),
-        origin: url.origin
-      });
-    }
+    const loadProfileMap = async (db) => {
+      const map = new Map();
+      if (!db) return map;
+      await ensureSchema(db);
+      const rows = await safeAll(
+        db,
+        `SELECT COALESCE(user_key, '') AS user_key,
+                COALESCE(email, '') AS email,
+                COALESCE(name, '') AS name,
+                COALESCE(bio, '') AS bio,
+                COALESCE(picture, '') AS picture
+         FROM user_profiles`
+      );
+      for (const r of rows) {
+        for (const k of [r.user_key, r.email, r.name]) {
+          const cleanK = String(k || "").trim().toLowerCase();
+          if (cleanK) map.set(cleanK, r);
+        }
+      }
+      return map;
+    };
 
-    // 1. Chuyển hướng sang trang đăng nhập Google
+    // 1. Đăng nhập Google
     if (url.pathname === "/auth/google") {
       if (!env.GOOGLE_CLIENT_ID) {
         return withCors(
@@ -532,11 +448,9 @@ export default {
       return withCors(Response.redirect(googleAuthUrl.toString(), 302));
     }
 
-    // 2. Callback Google: tài khoản mới dùng Gmail làm tên và ảnh Google làm avatar
     if (url.pathname === "/auth/google/callback") {
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
-
       if (error) {
         return withCors(
           new Response(`Đăng nhập Google bị hủy hoặc lỗi: ${error}`, {
@@ -545,7 +459,6 @@ export default {
           })
         );
       }
-
       if (!code) {
         return withCors(
           new Response("Không nhận được mã xác thực từ Google.", {
@@ -602,13 +515,13 @@ export default {
           resolvedName = String(existingProfile.name || email || "Thành viên").trim();
           resolvedPicture = String(existingProfile.picture || googlePicture || "").trim();
           resolvedBio = String(existingProfile.bio || "");
-        } else if (await hasColumn(env.DB, "user_profiles", "user_key")) {
+        } else {
           resolvedName = email || googleUser.name || "Thành viên";
           resolvedPicture = googlePicture;
           await safeRun(
             env.DB,
-            `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
-             VALUES (?1, ?2, ?3, '', ?4, 0, ?5)
+            `INSERT INTO user_profiles (user_key, email, name, bio, picture, updated_at)
+             VALUES (?1, ?2, ?3, '', ?4, ?5)
              ON CONFLICT(user_key) DO NOTHING`,
             [uKey, email, resolvedName, resolvedPicture, new Date().toISOString()]
           );
@@ -632,7 +545,6 @@ export default {
       };
 
       const cookieStr = await buildSessionCookie(sessionObj);
-
       return withCors(
         new Response(null, {
           status: 302,
@@ -649,17 +561,16 @@ export default {
       (request.method === "POST" || request.method === "GET")
     ) {
       return jsonOk(
-        { ok: true, authenticated: false, user: null },
+        { ok: true, authenticated: false, loggedOut: true, user: null },
         200,
         { "Set-Cookie": clearSessionCookie() }
       );
     }
 
-    // 3. Phục vụ ảnh từ R2 hoặc media_assets
+    // 2. Phục vụ ảnh từ R2 hoặc media_assets
     const mediaMatch = url.pathname.match(/^\/(?:api\/)?media\/([a-zA-Z0-9._-]+)$/);
     if (mediaMatch && request.method === "GET") {
       const mediaKey = mediaMatch[1];
-
       if (bucket) {
         const obj = await bucket.get(mediaKey);
         if (!obj) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
@@ -668,7 +579,6 @@ export default {
         headers.set("Cache-Control", "public, max-age=31536000, immutable");
         return withCors(new Response(obj.body, { status: 200, headers }));
       }
-
       if (env.DB) {
         await ensureSchema(env.DB);
         const row = await safeFirst(
@@ -694,11 +604,10 @@ export default {
           })
         );
       }
-
       return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
     }
 
-    // 4. Thông tin người dùng hiện tại
+    // 3. Thông tin người dùng hiện tại
     if (url.pathname === "/api/auth/me") {
       const user = await getCurrentUser();
       if (!user) return jsonOk({ authenticated: false, user: null });
@@ -721,41 +630,28 @@ export default {
       };
 
       if (env.DB && userKey) {
-        await ensureSchema(env.DB);
-        const hasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
-        const conds = [];
-        if (await hasColumn(env.DB, "user_profiles", "user_key")) conds.push("LOWER(user_key) = ?1");
-        if (await hasColumn(env.DB, "user_profiles", "email")) conds.push("LOWER(email) = ?1");
-
-        if (conds.length) {
-          const saved = await safeFirst(
-            env.DB,
-            `SELECT name, bio, picture, ${hasBlocked ? "COALESCE(blocked, 0)" : "0"} AS blocked
-             FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
-            [userKey]
-          );
-          if (saved) {
-            const finalName = String(saved.name || mergedUser.name || user.email || "Thành viên").trim();
-            const finalPic = String(saved.picture || mergedUser.picture || "").trim();
-            mergedUser = {
-              ...mergedUser,
-              name: finalName,
-              displayName: finalName,
-              display_name: finalName,
-              bio: saved.bio ?? mergedUser.bio,
-              picture: finalPic,
-              avatar: finalPic,
-              avatar_url: finalPic,
-              blocked: Number(saved.blocked || 0) === 1
-            };
-          }
+        const profMap = await loadProfileMap(env.DB);
+        const saved = profMap.get(userKey);
+        if (saved) {
+          const finalName = String(saved.name || mergedUser.name || user.email || "Thành viên").trim();
+          const finalPic = String(saved.picture || mergedUser.picture || "").trim();
+          mergedUser = {
+            ...mergedUser,
+            name: finalName,
+            displayName: finalName,
+            display_name: finalName,
+            bio: saved.bio ?? mergedUser.bio,
+            picture: finalPic,
+            avatar: finalPic,
+            avatar_url: finalPic
+          };
         }
       }
 
       return jsonOk({ authenticated: true, user: mergedUser });
     }
 
-    // 5. Upload ảnh
+    // 4. Upload ảnh
     const isUploadRoute =
       url.pathname === "/api/upload" ||
       url.pathname === "/api/media" ||
@@ -765,10 +661,6 @@ export default {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi tải ảnh.", 401);
-      if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế thao tác.", 403);
-      if (!(await checkRateLimit("upload", userKey, 30))) {
-        return jsonErr("Bạn tải ảnh quá nhanh, vui lòng thử lại sau 1 phút.", 429);
-      }
 
       try {
         const contentType = request.headers.get("Content-Type") || "";
@@ -785,7 +677,6 @@ export default {
             }
           }
           if (!file) return jsonErr("Không tìm thấy tệp ảnh tải lên.", 400);
-
           const maxBytes = bucket ? 8 * 1024 * 1024 : 1.5 * 1024 * 1024;
           if (file.size > maxBytes) {
             return jsonErr(
@@ -793,7 +684,6 @@ export default {
               400
             );
           }
-
           mimeType = file.type || "image/jpeg";
           bytes = new Uint8Array(await file.arrayBuffer());
         } else {
@@ -857,16 +747,15 @@ export default {
       }
     }
 
-    // Helper nạp bài viết an toàn
-    const loadEnrichedPosts = async ({ onlyBookmarked = false, includeHidden = false } = {}) => {
+    // Nạp bài viết & đồng bộ tên/ảnh của người đăng
+    const loadEnrichedPosts = async ({ onlyBookmarked = false, onlyLiked = false } = {}) => {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
-
       if (!env.DB) return [];
       await ensureSchema(env.DB);
 
+      const profMap = await loadProfileMap(env.DB);
       const postHasStatus = await hasColumn(env.DB, "posts", "status");
-      const postHasModReason = await hasColumn(env.DB, "posts", "moderation_reason");
       const postHasPollQ = await hasColumn(env.DB, "posts", "poll_question");
       const postHasPollOpts = await hasColumn(env.DB, "posts", "poll_options_json");
       const postHasImg = await hasColumn(env.DB, "posts", "image_url");
@@ -874,11 +763,7 @@ export default {
       const postHasReposts = await hasColumn(env.DB, "posts", "reposts_count");
       const postHasComments = await hasColumn(env.DB, "posts", "comments_count");
 
-      const whereClause =
-        !includeHidden && postHasStatus
-          ? "WHERE COALESCE(status, 'approved') != 'hidden'"
-          : "";
-
+      const whereClause = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
       const selectCols = [
         "id",
         "content",
@@ -891,9 +776,7 @@ export default {
         postHasReposts ? "COALESCE(reposts_count, 0) AS reposts_count" : "0 AS reposts_count",
         postHasComments ? "COALESCE(comments_count, 0) AS comments_count" : "0 AS comments_count",
         postHasPollQ ? "COALESCE(poll_question, '') AS poll_question" : "'' AS poll_question",
-        postHasPollOpts ? "COALESCE(poll_options_json, '[]') AS poll_options_json" : "'[]' AS poll_options_json",
-        postHasStatus ? "COALESCE(status, 'approved') AS status" : "'approved' AS status",
-        postHasModReason ? "COALESCE(moderation_reason, '') AS moderation_reason" : "'' AS moderation_reason"
+        postHasPollOpts ? "COALESCE(poll_options_json, '[]') AS poll_options_json" : "'[]' AS poll_options_json"
       ];
 
       const rawPosts = await safeAll(
@@ -901,35 +784,32 @@ export default {
         `SELECT ${selectCols.join(", ")} FROM posts ${whereClause} ORDER BY rowid DESC`
       );
 
-      const commentHasStatus = await hasColumn(env.DB, "comments", "status");
-      const commentWhere = commentHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
       const commentCounts = await safeAll(
         env.DB,
-        `SELECT post_id, COUNT(*) AS total FROM comments ${commentWhere} GROUP BY post_id`
+        `SELECT post_id, COUNT(*) AS total FROM comments GROUP BY post_id`
       );
       const commentCountMap = new Map(
         commentCounts.map((r) => [String(r.post_id), Number(r.total) || 0])
       );
 
-      const reactionHasUserKey = await hasColumn(env.DB, "post_reactions", "user_key");
       const likeCountMap = new Map();
       const repostCountMap = new Map();
       const likedSet = new Set();
       const repostedSet = new Set();
       const bookmarkedSet = new Set();
 
-      if (reactionHasUserKey) {
-        const likeCounts = await safeAll(
+      if (await hasColumn(env.DB, "post_reactions", "user_key")) {
+        const likeRows = await safeAll(
           env.DB,
           `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'like' GROUP BY post_id`
         );
-        for (const r of likeCounts) likeCountMap.set(String(r.post_id), Number(r.total) || 0);
+        for (const r of likeRows) likeCountMap.set(String(r.post_id), Number(r.total) || 0);
 
-        const repostCounts = await safeAll(
+        const repostRows = await safeAll(
           env.DB,
           `SELECT post_id, COUNT(*) AS total FROM post_reactions WHERE reaction_type = 'repost' GROUP BY post_id`
         );
-        for (const r of repostCounts) repostCountMap.set(String(r.post_id), Number(r.total) || 0);
+        for (const r of repostRows) repostCountMap.set(String(r.post_id), Number(r.total) || 0);
 
         if (userKey) {
           const myReactions = await safeAll(
@@ -949,7 +829,6 @@ export default {
       const pollHasUserKey = await hasColumn(env.DB, "poll_votes", "user_key");
       const pollHasUserId = await hasColumn(env.DB, "poll_votes", "user_id");
       const pollActorCol = pollHasUserKey ? "user_key" : pollHasUserId ? "user_id" : null;
-
       const pollCountsByPost = new Map();
       const myPollChoiceByPost = new Map();
 
@@ -964,7 +843,6 @@ export default {
           if (!pollCountsByPost.has(pid)) pollCountsByPost.set(pid, new Map());
           const optMap = pollCountsByPost.get(pid);
           optMap.set(optIdx, (optMap.get(optIdx) || 0) + 1);
-
           if (userKey && String(v.actor_key || "").toLowerCase() === userKey) {
             myPollChoiceByPost.set(pid, optIdx);
           }
@@ -1014,8 +892,14 @@ export default {
         const reposted = repostedSet.has(pid);
         const bookmarked = bookmarkedSet.has(pid);
         const images = p.image_url ? [p.image_url] : [];
-        const authorName = String(p.author_name || p.author_email || "Thành viên").trim();
-        const authorPicture = String(p.author_picture || "").trim();
+
+        const lookupKey = String(p.author_email || p.author_name || "").trim().toLowerCase();
+        const prof = profMap.get(lookupKey) || profMap.get(String(p.author_name || "").trim().toLowerCase());
+
+        const authorName = String(
+          prof?.name || p.author_name || p.author_email || "Thành viên"
+        ).trim();
+        const authorPicture = String(prof?.picture || p.author_picture || "").trim();
         const authorHandle = makeHandle(p.author_email || authorName);
         const canDelete = canManageOwner(user, p.author_email, authorName);
 
@@ -1046,16 +930,55 @@ export default {
         };
       });
 
-      return onlyBookmarked ? enriched.filter((item) => item.bookmarked) : enriched;
+      if (onlyBookmarked) return enriched.filter((item) => item.bookmarked);
+      if (onlyLiked) return enriched.filter((item) => item.liked);
+      return enriched;
     };
 
-    // 6. Theo dõi / bỏ theo dõi
+    // Tính danh sách bài viết liên quan dựa trên từ khóa, #hashtag hoặc tác giả
+    const findRelatedPosts = (allPosts, queryText, excludePostId = "", authorEmail = "") => {
+      const q = String(queryText || "").trim().toLowerCase();
+      const tokens = q
+        .replace(/[^\p{L}\p{N}#@\s]+/gu, " ")
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2);
+      const qTags = new Set(q.match(/#[\p{L}\p{N}_]+/gu) || []);
+      const emailLower = String(authorEmail || "").trim().toLowerCase();
+
+      return allPosts
+        .filter((p) => String(p.id) !== String(excludePostId))
+        .map((p) => {
+          const contentLower = String(p.content || "").toLowerCase();
+          const authorLower = String(p.author_name || "").toLowerCase();
+          const pEmailLower = String(p.author_email || "").toLowerCase();
+          const pTags = p.content.match(/#[\p{L}\p{N}_]+/gu) || [];
+
+          let score = 0;
+          if (q && contentLower.includes(q)) score += 5;
+          for (const tag of qTags) {
+            if (pTags.map((t) => t.toLowerCase()).includes(tag)) score += 4;
+          }
+          for (const tk of tokens) {
+            if (contentLower.includes(tk)) score += 2;
+            if (authorLower.includes(tk) || pEmailLower.includes(tk)) score += 2;
+          }
+          if (emailLower && pEmailLower === emailLower) score += 1;
+
+          return { post: p, score };
+        })
+        .filter((item) => item.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 6)
+        .map((item) => item.post);
+    };
+
+    // 5. Theo dõi / bỏ theo dõi
     const followMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow$/);
     if ((followMatch || url.pathname === "/api/follow") && request.method === "POST") {
       const currentUser = await getCurrentUser();
       const followerKey = getUserKey(currentUser);
       if (!currentUser || !followerKey) return jsonErr("Bạn cần đăng nhập Google để theo dõi.", 401);
-      if (await isUserBlocked(followerKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế.", 403);
 
       const body = await request.json().catch(() => ({}));
       const targetKey = decodeURIComponent(
@@ -1067,27 +990,21 @@ export default {
       }
 
       await ensureSchema(env.DB);
-      const hasUF =
-        (await hasColumn(env.DB, "user_follows", "follower_key")) &&
-        (await hasColumn(env.DB, "user_follows", "target_key"));
-
       let following = false;
-      if (hasUF) {
-        const existing = await safeFirst(
+      const existing = await safeFirst(
+        env.DB,
+        `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`,
+        [followerKey, targetKey]
+      );
+      if (existing?.id) {
+        await safeRun(env.DB, `DELETE FROM user_follows WHERE id = ?1`, [existing.id]);
+      } else {
+        await safeRun(
           env.DB,
-          `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`,
-          [followerKey, targetKey]
+          `INSERT INTO user_follows (id, follower_key, target_key, created_at) VALUES (?1, ?2, ?3, ?4)`,
+          [crypto.randomUUID(), followerKey, targetKey, new Date().toISOString()]
         );
-        if (existing?.id) {
-          await safeRun(env.DB, `DELETE FROM user_follows WHERE id = ?1`, [existing.id]);
-        } else {
-          await safeRun(
-            env.DB,
-            `INSERT INTO user_follows (id, follower_key, target_key, created_at) VALUES (?1, ?2, ?3, ?4)`,
-            [crypto.randomUUID(), followerKey, targetKey, new Date().toISOString()]
-          );
-          following = true;
-        }
+        following = true;
       }
 
       if (following) {
@@ -1103,7 +1020,7 @@ export default {
       return jsonOk({ ok: true, following, isFollowing: following });
     }
 
-    // 7. Đọc và cập nhật trang cá nhân
+    // 6. Trang cá nhân: phân biệt rõ hồ sơ của chính mình (chỉnh sửa + đăng xuất, không theo dõi/nhắn tin/chặn)
     const userProfileMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/profile)?$/);
     const isProfileRoute =
       url.pathname === "/api/profile" ||
@@ -1127,7 +1044,8 @@ export default {
           currentUser?.id,
           currentUser?.email,
           currentUser?.email?.split("@")[0],
-          currentUser?.name
+          currentUser?.name,
+          makeHandle(currentUser?.email || currentUser?.name)
         ]
           .filter(Boolean)
           .map((v) => String(v).trim().toLowerCase())
@@ -1145,7 +1063,7 @@ export default {
         : effectiveParam;
 
       try {
-        const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, includeHidden: false });
+        const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, onlyLiked: false });
         const matchingPosts = targetIdentifier
           ? allPosts.filter((p) => {
               const pEmail = String(p.author_email || "").toLowerCase();
@@ -1162,26 +1080,8 @@ export default {
             })
           : allPosts;
 
-        let savedProfile = null;
-        if (env.DB && targetIdentifier) {
-          await ensureSchema(env.DB);
-          const hasUserKey = await hasColumn(env.DB, "user_profiles", "user_key");
-          const hasEmail = await hasColumn(env.DB, "user_profiles", "email");
-          const hasName = await hasColumn(env.DB, "user_profiles", "name");
-          const conds = [];
-          if (hasUserKey) conds.push("LOWER(user_key) = ?1");
-          if (hasEmail) conds.push("LOWER(email) = ?1");
-          if (hasName) conds.push("LOWER(name) = ?1");
-
-          if (conds.length) {
-            savedProfile = await safeFirst(
-              env.DB,
-              `SELECT name, bio, picture, email, ${hasUserKey ? "user_key" : "email AS user_key"}
-               FROM user_profiles WHERE ${conds.join(" OR ")} LIMIT 1`,
-              [targetIdentifier.toLowerCase()]
-            );
-          }
-        }
+        const profMap = await loadProfileMap(env.DB);
+        const savedProfile = targetIdentifier ? profMap.get(targetIdentifier.toLowerCase()) : null;
 
         const samplePost = matchingPosts[0] || null;
         const resolvedEmail = String(
@@ -1213,12 +1113,7 @@ export default {
           .trim()
           .toLowerCase();
 
-        if (
-          env.DB &&
-          profileLookupKey &&
-          (await hasColumn(env.DB, "user_follows", "follower_key")) &&
-          (await hasColumn(env.DB, "user_follows", "target_key"))
-        ) {
+        if (env.DB && profileLookupKey) {
           const fRow = await safeFirst(
             env.DB,
             `SELECT COUNT(*) AS total FROM user_follows WHERE LOWER(target_key) = ?1`,
@@ -1233,7 +1128,7 @@ export default {
           followingCount = Number(fgRow?.total || 0);
 
           const myKey = getUserKey(currentUser);
-          if (myKey) {
+          if (!isSelf && myKey) {
             const rel = await safeFirst(
               env.DB,
               `SELECT id FROM user_follows WHERE LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2 LIMIT 1`,
@@ -1264,6 +1159,10 @@ export default {
           is_own_profile: isOwn,
           isMe: isOwn,
           canEdit: isOwn,
+          canLogout: isOwn,
+          showFollowButton: !isOwn,
+          showMessageButton: !isOwn,
+          showBlockButton: !isOwn,
           isFollowing,
           followersCount,
           followingCount,
@@ -1276,6 +1175,10 @@ export default {
           user: profile,
           isOwnProfile: isOwn,
           canEdit: isOwn,
+          canLogout: isOwn,
+          showFollowButton: !isOwn,
+          showMessageButton: !isOwn,
+          showBlockButton: !isOwn,
           posts: matchingPosts
         });
       } catch (err) {
@@ -1313,13 +1216,12 @@ export default {
       if (nextBio.length > 300) return jsonErr("Tiểu sử tối đa 300 ký tự.", 400);
 
       const updatedAt = new Date().toISOString();
-
       if (env.DB) {
         await ensureSchema(env.DB);
         await safeRun(
           env.DB,
-          `INSERT INTO user_profiles (user_key, email, name, bio, picture, blocked, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
+          `INSERT INTO user_profiles (user_key, email, name, bio, picture, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)
            ON CONFLICT(user_key) DO UPDATE SET
              name = excluded.name,
              bio = excluded.bio,
@@ -1340,6 +1242,7 @@ export default {
             [nextName, nextPicture, currentUser.email.toLowerCase()]
           );
         }
+        colCache.clear();
       }
 
       const finalPic = nextPicture || currentUser.picture || "";
@@ -1358,7 +1261,16 @@ export default {
       };
 
       const cookieStr = await buildSessionCookie(updatedUser);
-      const profilePayload = { ...updatedUser, isOwnProfile: true, isMe: true, canEdit: true };
+      const profilePayload = {
+        ...updatedUser,
+        isOwnProfile: true,
+        isMe: true,
+        canEdit: true,
+        canLogout: true,
+        showFollowButton: false,
+        showMessageButton: false,
+        showBlockButton: false
+      };
 
       return jsonOk(
         { ok: true, profile: profilePayload, user: profilePayload },
@@ -1367,31 +1279,36 @@ export default {
       );
     }
 
-    // 8. Lấy danh sách bài viết / bài đã lưu
+    // 7. Lấy danh sách bài viết / bài đã lưu (chỉ lấy đúng bài đã lưu)
     if (
       (url.pathname === "/api/posts" ||
         url.pathname === "/api/bookmarks" ||
-        url.pathname === "/api/posts/bookmarked") &&
+        url.pathname === "/api/posts/bookmarked" ||
+        url.pathname === "/api/saved") &&
       request.method === "GET"
     ) {
       const onlyBookmarked =
         url.pathname === "/api/bookmarks" ||
         url.pathname === "/api/posts/bookmarked" ||
+        url.pathname === "/api/saved" ||
         url.searchParams.get("bookmarked") === "true" ||
         url.searchParams.get("saved") === "true";
+
+      const onlyLiked =
+        url.searchParams.get("liked") === "true" || url.searchParams.get("tab") === "likes";
 
       const limitParam = Number(url.searchParams.get("limit") || 0);
       const cursorParam = Number(url.searchParams.get("cursor") || url.searchParams.get("offset") || 0);
 
       try {
-        const all = await loadEnrichedPosts({ onlyBookmarked, includeHidden: false });
+        const list = await loadEnrichedPosts({ onlyBookmarked, onlyLiked });
         const start = Number.isFinite(cursorParam) && cursorParam > 0 ? cursorParam : 0;
         const sliced =
           Number.isFinite(limitParam) && limitParam > 0
-            ? all.slice(start, start + limitParam)
-            : all.slice(start);
+            ? list.slice(start, start + limitParam)
+            : list.slice(start);
         const nextCursor =
-          Number.isFinite(limitParam) && limitParam > 0 && start + sliced.length < all.length
+          Number.isFinite(limitParam) && limitParam > 0 && start + sliced.length < list.length
             ? start + sliced.length
             : null;
 
@@ -1400,7 +1317,8 @@ export default {
           posts: sliced,
           items: sliced,
           bookmarks: sliced,
-          total: all.length,
+          savedPosts: sliced,
+          total: list.length,
           nextCursor,
           hasMore: nextCursor !== null
         });
@@ -1409,15 +1327,23 @@ export default {
       }
     }
 
-    // 9. Tạo bài viết mới
+    // Bài viết liên quan theo postId
+    const relatedPostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/related$/);
+    if (relatedPostMatch && request.method === "GET") {
+      const postId = decodeURIComponent(relatedPostMatch[1]);
+      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, onlyLiked: false });
+      const target = allPosts.find((p) => String(p.id) === postId);
+      const related = target
+        ? findRelatedPosts(allPosts, target.content, postId, target.author_email)
+        : [];
+      return jsonOk({ ok: true, post: target || null, relatedPosts: related, posts: related });
+    }
+
+    // 8. Tạo bài viết mới (luôn kèm tên & ảnh đại diện của người đăng)
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi đăng bài.", 401);
-      if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế đăng bài.", 403);
-      if (!(await checkRateLimit("create_post", userKey, 25))) {
-        return jsonErr("Bạn đăng bài quá nhanh, vui lòng thử lại sau 1 phút.", 429);
-      }
 
       let body = {};
       try {
@@ -1444,29 +1370,25 @@ export default {
         ? rawPollOptions
             .map((o) => String(typeof o === "string" ? o : o?.text || o?.label || "").trim())
             .filter(Boolean)
-            .slice(0, 4)
+            .slice(0, 6)
         : [];
 
-      if (!content && !imageUrl && !pollQuestion) {
+      if (!content && !imageUrl && !pollQuestion && pollOptions.length < 2) {
         return jsonErr("Vui lòng nhập nội dung, chọn ảnh hoặc tạo thăm dò ý kiến trước khi đăng.", 400);
       }
       if (content.length > 3000) {
         return jsonErr("Nội dung bài viết tối đa 3000 ký tự.", 400);
       }
 
-      const mod = checkContentModeration(`${content} ${pollQuestion}`);
+      let authorName = String(user.name || user.email || "Thành viên").trim();
+      let authorPicture = String(user.picture || "").trim();
 
-      let authorName = user.name || user.email || "Thành viên";
-      let authorPicture = user.picture || "";
-      if (env.DB && userKey) {
+      if (env.DB) {
         await ensureSchema(env.DB);
-        const prof = await safeFirst(
-          env.DB,
-          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
-          [userKey]
-        );
-        if (prof?.name) authorName = prof.name;
-        if (prof?.picture) authorPicture = prof.picture;
+        const profMap = await loadProfileMap(env.DB);
+        const savedProf = profMap.get(userKey);
+        if (savedProf?.name) authorName = String(savedProf.name).trim();
+        if (savedProf?.picture) authorPicture = String(savedProf.picture).trim();
       }
 
       const postId = crypto.randomUUID();
@@ -1497,13 +1419,17 @@ export default {
         reposted: false,
         bookmarked: false,
         canDelete: true,
-        status: mod.status,
-        moderation_reason: mod.reason,
         poll:
           pollQuestion || pollOptions.length >= 2
             ? {
                 question: pollQuestion,
-                options: pollOptions.map((text, idx) => ({ index: idx, id: idx, text, label: text, votes: 0 })),
+                options: pollOptions.map((text, idx) => ({
+                  index: idx,
+                  id: idx,
+                  text,
+                  label: text,
+                  votes: 0
+                })),
                 totalVotes: 0,
                 userVote: null,
                 selectedOption: null
@@ -1515,8 +1441,8 @@ export default {
         await ensureSchema(env.DB);
         const savedOk = await safeRun(
           env.DB,
-          `INSERT INTO posts (id, content, image_url, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count, poll_question, poll_options_json, status, moderation_reason)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, ?8, ?9, ?10, ?11)`,
+          `INSERT INTO posts (id, content, image_url, author_name, author_email, author_picture, created_at, likes_count, reposts_count, comments_count, poll_question, poll_options_json, status)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, ?8, ?9, 'approved')`,
           [
             post.id,
             post.content,
@@ -1526,9 +1452,7 @@ export default {
             post.author_picture,
             post.created_at,
             pollQuestion,
-            JSON.stringify(pollOptions),
-            mod.status,
-            mod.reason
+            JSON.stringify(pollOptions)
           ]
         );
         if (!savedOk) {
@@ -1536,10 +1460,13 @@ export default {
         }
       }
 
-      return jsonOk({ ok: true, post, flagged: mod.status === "flagged" }, 201);
+      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, onlyLiked: false });
+      const relatedPosts = findRelatedPosts(allPosts, content, postId, user.email || "");
+
+      return jsonOk({ ok: true, post, relatedPosts }, 201);
     }
 
-    // 9b. Xóa bài viết
+    // 9. Xóa bài viết
     const deletePostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
     const isDeletePostRoute =
       (deletePostMatch && request.method === "DELETE") ||
@@ -1575,9 +1502,12 @@ export default {
       return jsonOk({ ok: true, deleted: true, postId });
     }
 
-    // 9c. Bình chọn thăm dò ý kiến
-    const pollVoteMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/poll\/vote$/);
-    if ((pollVoteMatch || url.pathname === "/api/polls/vote") && request.method === "POST") {
+    // 10. Bình chọn thăm dò ý kiến (Poll)
+    const pollVoteMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(?:poll\/)?vote$/);
+    if (
+      (pollVoteMatch || url.pathname === "/api/polls/vote" || url.pathname === "/api/poll/vote") &&
+      request.method === "POST"
+    ) {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user || !userKey) return jsonErr("Bạn cần đăng nhập Google để bình chọn.", 401);
@@ -1585,10 +1515,16 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       const postId = decodeURIComponent(
-        String(pollVoteMatch?.[1] || body.postId || body.post_id || "").trim()
+        String(pollVoteMatch?.[1] || body.postId || body.post_id || body.id || "").trim()
       );
       const optionIndex = Number(
-        body.optionIndex ?? body.option_index ?? body.optionId ?? body.option_id ?? body.choice ?? -1
+        body.optionIndex ??
+          body.option_index ??
+          body.optionId ??
+          body.option_id ??
+          body.index ??
+          body.choice ??
+          -1
       );
 
       if (!postId || !Number.isInteger(optionIndex) || optionIndex < 0) {
@@ -1637,27 +1573,25 @@ export default {
         );
       }
 
-      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, includeHidden: true });
+      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, onlyLiked: false });
       const updatedPost = allPosts.find((p) => String(p.id) === postId) || null;
       return jsonOk({ ok: true, poll: updatedPost?.poll || null, post: updatedPost });
     }
 
-    // 10. Tương tác Like / Repost / Bookmark
-    const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark)$/);
+    // 11. Tương tác Like / Repost / Bookmark
+    const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark|save)$/);
     const isGenericReaction = url.pathname === "/api/reactions" || url.pathname === "/api/posts/react";
 
     if ((reactionMatch || isGenericReaction) && request.method === "POST") {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user || !userKey) return jsonErr("Bạn cần đăng nhập Google để thực hiện tương tác.", 401);
-      if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế tương tác.", 403);
-      if (!(await checkRateLimit("react", userKey, 80))) {
-        return jsonErr("Bạn thao tác quá nhanh, vui lòng chậm lại một chút.", 429);
-      }
 
       const body = await request.json().catch(() => ({}));
       const postId = decodeURIComponent(
-        String(reactionMatch?.[1] || body.postId || body.post_id || url.searchParams.get("postId") || "").trim()
+        String(
+          reactionMatch?.[1] || body.postId || body.post_id || url.searchParams.get("postId") || ""
+        ).trim()
       );
       const rawType = String(
         reactionMatch?.[2] || body.type || body.action || url.searchParams.get("type") || ""
@@ -1678,10 +1612,6 @@ export default {
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
       await ensureSchema(env.DB);
-      if (!(await hasColumn(env.DB, "post_reactions", "user_key"))) {
-        return jsonErr("Bảng post_reactions chưa có cột user_key.", 500);
-      }
-
       const existing = await safeFirst(
         env.DB,
         `SELECT id FROM post_reactions WHERE post_id = ?1 AND LOWER(user_key) = ?2 AND reaction_type = ?3 LIMIT 1`,
@@ -1726,7 +1656,7 @@ export default {
             type: reactionType,
             message:
               reactionType === "like"
-                ? `${user.name || user.email || "Thành viên"} đã thả tim bài viết của bạn.`
+                ? `${user.name || user.email || "Thành viên"} đã thích bài viết của bạn.`
                 : `${user.name || user.email || "Thành viên"} đã đăng lại bài viết của bạn.`,
             targetId: postId
           });
@@ -1745,7 +1675,7 @@ export default {
       });
     }
 
-    // 11. Lấy, đăng và xóa bình luận
+    // 12. Lấy, đăng và xóa bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     const deleteCommentMatch = url.pathname.match(/^\/api\/comments\/([^/]+)$/);
     const isDeleteCommentRoute =
@@ -1775,15 +1705,12 @@ export default {
       }
 
       await safeRun(env.DB, `DELETE FROM comments WHERE id = ?1`, [commentId]);
-
       const postId = String(commentRow.post_id || "");
       let commentsCount = 0;
       if (postId) {
-        const commentHasStatus = await hasColumn(env.DB, "comments", "status");
-        const statusCond = commentHasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
         const countRow = await safeFirst(
           env.DB,
-          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`,
+          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1`,
           [postId]
         );
         commentsCount = Number(countRow?.total || 0);
@@ -1795,7 +1722,14 @@ export default {
         }
       }
 
-      return jsonOk({ ok: true, deleted: true, commentId, postId, commentsCount, comments_count: commentsCount });
+      return jsonOk({
+        ok: true,
+        deleted: true,
+        commentId,
+        postId,
+        commentsCount,
+        comments_count: commentsCount
+      });
     }
 
     const isCommentsRoute = Boolean(postCommentsMatch) || url.pathname === "/api/comments";
@@ -1810,10 +1744,8 @@ export default {
       ).trim();
 
       if (!env.DB) return jsonOk({ comments: [] });
-
       await ensureSchema(env.DB);
-      const commentHasStatus = await hasColumn(env.DB, "comments", "status");
-      const statusCond = commentHasStatus ? "COALESCE(status, 'approved') != 'hidden'" : "1=1";
+      const profMap = await loadProfileMap(env.DB);
 
       const results = postId
         ? await safeAll(
@@ -1823,7 +1755,7 @@ export default {
                     COALESCE(author_email, '') AS author_email,
                     COALESCE(author_picture, '') AS author_picture,
                     COALESCE(created_at, '') AS created_at
-             FROM comments WHERE post_id = ?1 AND ${statusCond} ORDER BY rowid ASC`,
+             FROM comments WHERE post_id = ?1 ORDER BY rowid ASC`,
             [postId]
           )
         : await safeAll(
@@ -1833,17 +1765,20 @@ export default {
                     COALESCE(author_email, '') AS author_email,
                     COALESCE(author_picture, '') AS author_picture,
                     COALESCE(created_at, '') AS created_at
-             FROM comments WHERE ${statusCond} ORDER BY rowid ASC`
+             FROM comments ORDER BY rowid ASC`
           );
 
       const formatted = results.map((c) => {
-        const name = String(c.author_name || c.author_email || "Thành viên").trim();
+        const prof = profMap.get(String(c.author_email || c.author_name || "").trim().toLowerCase());
+        const name = String(prof?.name || c.author_name || c.author_email || "Thành viên").trim();
+        const pic = String(prof?.picture || c.author_picture || "").trim();
         return {
           ...c,
           author_name: name,
           authorName: name,
           author_handle: makeHandle(c.author_email || name),
-          authorAvatar: String(c.author_picture || "").trim(),
+          author_picture: pic,
+          authorAvatar: pic,
           canDelete: canManageOwner(currentUser, c.author_email, name)
         };
       });
@@ -1855,10 +1790,6 @@ export default {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi bình luận.", 401);
-      if (await isUserBlocked(userKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế bình luận.", 403);
-      if (!(await checkRateLimit("comment", userKey, 40))) {
-        return jsonErr("Bạn bình luận quá nhanh, vui lòng thử lại sau 1 phút.", 429);
-      }
 
       const body = await request.json().catch(() => ({}));
       const postId = String(
@@ -1871,22 +1802,15 @@ export default {
 
       if (!postId) return jsonErr("Thiếu mã bài viết cần bình luận.", 400);
       if (!content) return jsonErr("Nội dung bình luận không được để trống.", 400);
-      if (content.length > 1000) return jsonErr("Bình luận tối đa 1000 ký tự.", 400);
 
-      const mod = checkContentModeration(content);
-      const commentStatus = mod.status === "flagged" ? "hidden" : "approved";
-
-      let authorName = user.name || user.email || "Thành viên";
-      let authorPicture = user.picture || "";
-      if (env.DB && userKey) {
+      let authorName = String(user.name || user.email || "Thành viên").trim();
+      let authorPicture = String(user.picture || "").trim();
+      if (env.DB) {
         await ensureSchema(env.DB);
-        const prof = await safeFirst(
-          env.DB,
-          `SELECT name, picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
-          [userKey]
-        );
-        if (prof?.name) authorName = prof.name;
-        if (prof?.picture) authorPicture = prof.picture;
+        const profMap = await loadProfileMap(env.DB);
+        const prof = profMap.get(userKey);
+        if (prof?.name) authorName = String(prof.name).trim();
+        if (prof?.picture) authorPicture = String(prof.picture).trim();
       }
 
       const comment = {
@@ -1904,51 +1828,29 @@ export default {
       };
 
       let commentsCount = 0;
-
       if (env.DB) {
         await ensureSchema(env.DB);
-        const hasStatus = await hasColumn(env.DB, "comments", "status");
-        if (hasStatus) {
-          await safeRun(
-            env.DB,
-            `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
-            [
-              comment.id,
-              comment.post_id,
-              comment.content,
-              comment.author_name,
-              comment.author_email,
-              comment.author_picture,
-              comment.created_at,
-              commentStatus
-            ]
-          );
-        } else {
-          await safeRun(
-            env.DB,
-            `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
-            [
-              comment.id,
-              comment.post_id,
-              comment.content,
-              comment.author_name,
-              comment.author_email,
-              comment.author_picture,
-              comment.created_at
-            ]
-          );
-        }
+        await safeRun(
+          env.DB,
+          `INSERT INTO comments (id, post_id, content, author_name, author_email, author_picture, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+          [
+            comment.id,
+            comment.post_id,
+            comment.content,
+            comment.author_name,
+            comment.author_email,
+            comment.author_picture,
+            comment.created_at
+          ]
+        );
 
-        const statusCond = hasStatus ? "AND COALESCE(status, 'approved') != 'hidden'" : "";
         const countRow = await safeFirst(
           env.DB,
-          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1 ${statusCond}`,
+          `SELECT COUNT(*) AS total FROM comments WHERE post_id = ?1`,
           [postId]
         );
         commentsCount = Number(countRow?.total || 0);
-
         if (await hasColumn(env.DB, "posts", "comments_count")) {
           await safeRun(env.DB, `UPDATE posts SET comments_count = ?1 WHERE id = ?2`, [
             commentsCount,
@@ -1956,47 +1858,33 @@ export default {
           ]);
         }
 
-        if (commentStatus === "approved") {
-          const postOwner = await safeFirst(
-            env.DB,
-            `SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`,
-            [postId]
-          );
-          if (postOwner?.author_email) {
-            await createNotification({
-              recipientKey: postOwner.author_email,
-              actor: user,
-              type: "comment",
-              message: `${authorName} đã bình luận: "${content.slice(0, 60)}"`,
-              targetId: postId
-            });
-          }
+        const postOwner = await safeFirst(
+          env.DB,
+          `SELECT author_email FROM posts WHERE id = ?1 LIMIT 1`,
+          [postId]
+        );
+        if (postOwner?.author_email) {
+          await createNotification({
+            recipientKey: postOwner.author_email,
+            actor: user,
+            type: "comment",
+            message: `${authorName} đã bình luận: "${content.slice(0, 60)}"`,
+            targetId: postId
+          });
         }
       }
 
       return jsonOk(
-        {
-          ok: commentStatus === "approved",
-          hiddenByModeration: commentStatus === "hidden",
-          comment,
-          commentsCount,
-          comments_count: commentsCount
-        },
+        { ok: true, comment, commentsCount, comments_count: commentsCount },
         201
       );
     }
 
-    // 12. Hashtag xu hướng & Tìm kiếm
+    // 13. Hashtag xu hướng & Tìm kiếm (tìm cả tên, Gmail, @handle, bài viết + bài viết liên quan + nút nhắn 1-1)
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
       if (!env.DB) return jsonOk({ hashtags: [] });
       await ensureSchema(env.DB);
-      const postHasStatus = await hasColumn(env.DB, "posts", "status");
-      const whereClause = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
-      const results = await safeAll(
-        env.DB,
-        `SELECT content FROM posts ${whereClause} ORDER BY rowid DESC LIMIT 500`
-      );
-
+      const results = await safeAll(env.DB, `SELECT content FROM posts ORDER BY rowid DESC LIMIT 500`);
       const tagCounts = new Map();
       for (const row of results) {
         const matches = String(row.content || "").match(/#[a-zA-ZÀ-ỹ0-9_]+/g) || [];
@@ -2005,7 +1893,6 @@ export default {
           tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
         }
       }
-
       const hashtags = Array.from(tagCounts.entries())
         .map(([tag, count]) => ({ tag, name: tag.slice(1), count }))
         .sort((a, b) => b.count - a.count)
@@ -2014,21 +1901,127 @@ export default {
       return jsonOk({ ok: true, hashtags });
     }
 
-    if (url.pathname === "/api/search" && request.method === "GET") {
-      const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
-      if (!q) return jsonOk({ ok: true, posts: [], users: [] });
+    if (
+      (url.pathname === "/api/search" || url.pathname === "/api/users/search") &&
+      request.method === "GET"
+    ) {
+      const currentUser = await getCurrentUser();
+      const myKey = getUserKey(currentUser);
+      const rawQ = String(
+        url.searchParams.get("q") ||
+          url.searchParams.get("query") ||
+          url.searchParams.get("keyword") ||
+          ""
+      ).trim();
+      const q = rawQ.replace(/^@+/, "").trim().toLowerCase();
 
-      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, includeHidden: false });
-      const matchedPosts = allPosts.filter(
-        (p) =>
-          String(p.content || "").toLowerCase().includes(q) ||
-          String(p.author_name || "").toLowerCase().includes(q)
+      const allPosts = await loadEnrichedPosts({ onlyBookmarked: false, onlyLiked: false });
+      const profMap = await loadProfileMap(env.DB);
+
+      const peopleMap = new Map();
+      for (const p of allPosts) {
+        const email = String(p.author_email || "").trim();
+        const name = String(p.author_name || email || "Thành viên").trim();
+        const handle = makeHandle(email || name);
+        const key = String(email || name).toLowerCase();
+        if (!key) continue;
+        const prof = profMap.get(key) || profMap.get(name.toLowerCase());
+        const finalName = String(prof?.name || name).trim();
+        const finalPic = String(prof?.picture || p.author_picture || "").trim();
+
+        peopleMap.set(key, {
+          id: email || key,
+          email,
+          name: finalName,
+          displayName: finalName,
+          username: handle,
+          handle,
+          bio: prof?.bio || "",
+          picture: finalPic,
+          avatar: finalPic,
+          avatar_url: finalPic,
+          canMessage1v1: true,
+          messageTo: email || key,
+          chatHref: `/messages?with=${encodeURIComponent(email || key)}`
+        });
+      }
+
+      for (const [, prof] of profMap.entries()) {
+        const email = String(prof.email || "").trim();
+        const key = String(email || prof.user_key || prof.name || "").trim().toLowerCase();
+        if (!key) continue;
+        const prev = peopleMap.get(key);
+        const finalName = String(prof.name || prev?.name || email || "Thành viên").trim();
+        const finalPic = String(prof.picture || prev?.picture || "").trim();
+        const handle = makeHandle(email || finalName);
+        peopleMap.set(key, {
+          id: email || key,
+          email,
+          name: finalName,
+          displayName: finalName,
+          username: handle,
+          handle,
+          bio: prof.bio || prev?.bio || "",
+          picture: finalPic,
+          avatar: finalPic,
+          avatar_url: finalPic,
+          canMessage1v1: true,
+          messageTo: email || key,
+          chatHref: `/messages?with=${encodeURIComponent(email || key)}`
+        });
+      }
+
+      const allPeople = Array.from(peopleMap.values());
+      if (!q) {
+        return jsonOk({
+          ok: true,
+          users: allPeople,
+          suggestions: allPeople,
+          posts: allPosts.slice(0, 20),
+          relatedPosts: []
+        });
+      }
+
+      const matchedUsers = allPeople.filter((u) => {
+        const uEmail = String(u.email || "").toLowerCase();
+        const uName = String(u.name || "").toLowerCase();
+        const uHandle = String(u.handle || "").toLowerCase();
+        const uPrefix = uEmail.split("@")[0];
+        return (
+          uEmail.includes(q) ||
+          uPrefix.includes(q) ||
+          uName.includes(q) ||
+          uHandle.includes(q)
+        );
+      });
+
+      const matchedPosts = allPosts.filter((p) => {
+        const content = String(p.content || "").toLowerCase();
+        const author = String(p.author_name || "").toLowerCase();
+        const email = String(p.author_email || "").toLowerCase();
+        return content.includes(q) || author.includes(q) || email.includes(q);
+      });
+
+      const firstMatchedPost = matchedPosts[0] || null;
+      const relatedPosts = findRelatedPosts(
+        allPosts,
+        firstMatchedPost ? `${q} ${firstMatchedPost.content}` : q,
+        firstMatchedPost?.id || "",
+        firstMatchedPost?.author_email || ""
       );
 
-      return jsonOk({ ok: true, posts: matchedPosts.slice(0, 30) });
+      return jsonOk({
+        ok: true,
+        query: rawQ,
+        users: matchedUsers,
+        suggestions: matchedUsers,
+        posts: matchedPosts,
+        relatedPosts,
+        currentUserKey: myKey
+      });
     }
 
-    // 13. Danh sách thành viên cộng đồng & gợi ý
+    // 14. Danh sách thành viên cộng đồng (bao gồm cả chính mình để nhắn tin & tìm kiếm)
     if (
       (url.pathname === "/api/users/suggestions" || url.pathname === "/api/users") &&
       request.method === "GET"
@@ -2038,45 +2031,23 @@ export default {
       if (!env.DB) return jsonOk({ users: [] });
 
       await ensureSchema(env.DB);
-      const profHasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
-      const profWhere = profHasBlocked ? "WHERE COALESCE(blocked, 0) = 0" : "";
-      const postHasStatus = await hasColumn(env.DB, "posts", "status");
-      const postWhere = postHasStatus ? "WHERE COALESCE(status, 'approved') != 'hidden'" : "";
+      const profMap = await loadProfileMap(env.DB);
+      const postAuthors = await safeAll(
+        env.DB,
+        `SELECT COALESCE(author_email, '') AS author_email,
+                COALESCE(author_name, author_email, 'Thành viên') AS author_name,
+                COALESCE(author_picture, '') AS author_picture,
+                COUNT(*) AS posts_count
+         FROM posts GROUP BY author_email, author_name, author_picture LIMIT 100`
+      );
 
-      const [profiles, postAuthors, followingRows] = await Promise.all([
-        safeAll(
-          env.DB,
-          `SELECT COALESCE(user_key, email, name) AS user_key,
-                  COALESCE(email, '') AS email,
-                  COALESCE(name, email, 'Thành viên') AS name,
-                  COALESCE(bio, '') AS bio,
-                  COALESCE(picture, '') AS picture
-           FROM user_profiles ${profWhere} ORDER BY rowid DESC LIMIT 50`
-        ),
-        safeAll(
-          env.DB,
-          `SELECT COALESCE(author_email, '') AS author_email,
-                  COALESCE(author_name, author_email, 'Thành viên') AS author_name,
-                  COALESCE(author_picture, '') AS author_picture,
-                  COUNT(*) AS posts_count
-           FROM posts ${postWhere} GROUP BY author_email, author_name, author_picture LIMIT 50`
-        ),
-        myKey && (await hasColumn(env.DB, "user_follows", "follower_key"))
-          ? safeAll(
-              env.DB,
-              `SELECT LOWER(target_key) AS t FROM user_follows WHERE LOWER(follower_key) = ?1`,
-              [myKey]
-            )
-          : Promise.resolve([])
-      ]);
-
-      const followingSet = new Set(followingRows.map((r) => String(r.t || "")));
       const userMap = new Map();
-
       for (const a of postAuthors) {
         const key = String(a.author_email || a.author_name || "").trim().toLowerCase();
         if (!key) continue;
-        const displayName = String(a.author_name || a.author_email || "Thành viên").trim();
+        const prof = profMap.get(key) || profMap.get(String(a.author_name || "").toLowerCase());
+        const displayName = String(prof?.name || a.author_name || a.author_email || "Thành viên").trim();
+        const pic = String(prof?.picture || a.author_picture || "").trim();
         const handle = makeHandle(a.author_email || displayName);
         userMap.set(key, {
           id: a.author_email || key,
@@ -2085,58 +2056,75 @@ export default {
           displayName,
           username: handle,
           handle,
-          bio: "",
-          picture: a.author_picture || "",
-          avatar: a.author_picture || "",
-          avatar_url: a.author_picture || "",
+          bio: prof?.bio || "",
+          picture: pic,
+          avatar: pic,
+          avatar_url: pic,
           postsCount: Number(a.posts_count || 0),
-          isFollowing: followingSet.has(key)
+          isSelf: Boolean(myKey && key === myKey),
+          canMessage1v1: true,
+          messageTo: a.author_email || key
         });
       }
 
-      for (const p of profiles) {
-        const key = String(p.email || p.user_key || p.name || "").trim().toLowerCase();
+      for (const [, prof] of profMap.entries()) {
+        const key = String(prof.email || prof.user_key || prof.name || "").trim().toLowerCase();
         if (!key) continue;
         const prev = userMap.get(key) || { postsCount: 0 };
-        const displayName = String(p.name || p.email || prev.name || "Thành viên").trim();
-        const pic = String(p.picture || prev.picture || "").trim();
-        const handle = makeHandle(p.email || displayName);
+        const displayName = String(prof.name || prof.email || prev.name || "Thành viên").trim();
+        const pic = String(prof.picture || prev.picture || "").trim();
+        const handle = makeHandle(prof.email || displayName);
         userMap.set(key, {
-          id: p.email || p.user_key || key,
-          email: p.email || prev.email || "",
+          id: prof.email || key,
+          email: prof.email || prev.email || "",
           name: displayName,
           displayName,
           username: handle,
           handle,
-          bio: p.bio || "",
+          bio: prof.bio || "",
           picture: pic,
           avatar: pic,
           avatar_url: pic,
           postsCount: prev.postsCount,
-          isFollowing: followingSet.has(key)
+          isSelf: Boolean(myKey && key === myKey),
+          canMessage1v1: true,
+          messageTo: prof.email || key
         });
       }
 
-      const users = Array.from(userMap.values()).filter((u) => {
-        const uKey = String(u.email || u.id || "").toLowerCase();
-        return !myKey || uKey !== myKey;
-      });
+      if (currentUser && myKey && !userMap.has(myKey)) {
+        const handle = makeHandle(currentUser.email || currentUser.name);
+        userMap.set(myKey, {
+          id: currentUser.email || myKey,
+          email: currentUser.email || "",
+          name: currentUser.name || currentUser.email || "Thành viên",
+          displayName: currentUser.name || currentUser.email || "Thành viên",
+          username: handle,
+          handle,
+          bio: currentUser.bio || "",
+          picture: currentUser.picture || "",
+          avatar: currentUser.picture || "",
+          avatar_url: currentUser.picture || "",
+          postsCount: 0,
+          isSelf: true,
+          canMessage1v1: true,
+          messageTo: currentUser.email || myKey
+        });
+      }
 
-      return jsonOk({ ok: true, users: users.slice(0, 20) });
+      const users = Array.from(userMap.values());
+      return jsonOk({ ok: true, users, suggestions: users });
     }
 
-    // 14. Thông báo
+    // 15. Thông báo
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
-      if (!myKey || !env.DB) return jsonOk({ notifications: [], unreadCount: 0 });
+      if (!myKey || !env.DB) return jsonOk({ ok: true, notifications: [], items: [], unreadCount: 0 });
 
       await ensureSchema(env.DB);
-      if (!(await hasColumn(env.DB, "notifications", "recipient_key"))) {
-        return jsonOk({ ok: true, notifications: [], unreadCount: 0 });
-      }
-
-      const notifications = await safeAll(
+      const profMap = await loadProfileMap(env.DB);
+      const rawNotifs = await safeAll(
         env.DB,
         `SELECT id,
                 COALESCE(actor_name, actor_email, 'Thành viên') AS actor_name,
@@ -2151,8 +2139,22 @@ export default {
         [myKey]
       );
 
+      const notifications = rawNotifs.map((n) => {
+        const prof = profMap.get(String(n.actor_email || n.actor_name || "").trim().toLowerCase());
+        const actorName = String(prof?.name || n.actor_name || n.actor_email || "Thành viên").trim();
+        const actorPic = String(prof?.picture || n.actor_picture || "").trim();
+        return {
+          ...n,
+          actor_name: actorName,
+          actorName,
+          actor_picture: actorPic,
+          actorAvatar: actorPic,
+          read: Number(n.is_read || 0) === 1
+        };
+      });
+
       const unreadCount = notifications.filter((n) => Number(n.is_read || 0) === 0).length;
-      return jsonOk({ ok: true, notifications, unreadCount });
+      return jsonOk({ ok: true, notifications, items: notifications, unreadCount });
     }
 
     if (
@@ -2161,33 +2163,26 @@ export default {
     ) {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
-      if (!myKey || !env.DB) return jsonOk({ ok: true });
+      if (!myKey || !env.DB) return jsonOk({ ok: true, unreadCount: 0 });
 
       await ensureSchema(env.DB);
-      if (await hasColumn(env.DB, "notifications", "recipient_key")) {
-        await safeRun(env.DB, `UPDATE notifications SET is_read = 1 WHERE LOWER(recipient_key) = ?1`, [
-          myKey
-        ]);
-      }
+      await safeRun(env.DB, `UPDATE notifications SET is_read = 1 WHERE LOWER(recipient_key) = ?1`, [
+        myKey
+      ]);
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
-    // 15. Tin nhắn trực tiếp
+    // 16. Tin nhắn 1-1 & Nhóm chat (tạo nhóm + gửi tin nhắn nhóm)
     if (
       (url.pathname === "/api/conversations" || url.pathname === "/api/messages") &&
       request.method === "GET"
     ) {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
-      if (!myKey || !env.DB) return jsonOk({ conversations: [], messages: [] });
+      if (!myKey || !env.DB) return jsonOk({ ok: true, conversations: [], groups: [], messages: [] });
 
       await ensureSchema(env.DB);
-      if (
-        !(await hasColumn(env.DB, "direct_messages", "sender_key")) ||
-        !(await hasColumn(env.DB, "direct_messages", "recipient_key"))
-      ) {
-        return jsonOk({ ok: true, conversations: [], messages: [] });
-      }
+      const profMap = await loadProfileMap(env.DB);
 
       const peerKey = String(
         url.searchParams.get("with") ||
@@ -2234,26 +2229,50 @@ export default {
         const rKey = String(r.recipient_key || "").toLowerCase();
         const otherKey = sKey === myKey ? rKey : sKey;
         if (!otherKey || convMap.has(otherKey)) continue;
+        const prof = profMap.get(otherKey);
         convMap.set(otherKey, {
+          id: otherKey,
           peerKey: otherKey,
-          name: sKey !== myKey ? r.sender_name || otherKey : otherKey,
-          picture: sKey !== myKey ? r.sender_picture || "" : "",
+          email: otherKey.includes("@") ? otherKey : "",
+          name: String(prof?.name || (sKey !== myKey ? r.sender_name : "") || otherKey).trim(),
+          picture: String(prof?.picture || (sKey !== myKey ? r.sender_picture : "") || "").trim(),
+          isGroup: false,
           lastMessage: r.content || "",
           updatedAt: r.created_at || ""
         });
       }
 
-      return jsonOk({ ok: true, conversations: Array.from(convMap.values()) });
+      const groupRows = await safeAll(
+        env.DB,
+        `SELECT id, name, creator_key, members_json, created_at FROM message_groups ORDER BY rowid DESC LIMIT 50`
+      );
+      const groups = [];
+      for (const g of groupRows) {
+        let members = [];
+        try {
+          members = JSON.parse(g.members_json || "[]");
+        } catch {}
+        const memberSet = new Set(members.map((m) => String(m || "").trim().toLowerCase()));
+        if (memberSet.has(myKey) || String(g.creator_key || "").toLowerCase() === myKey) {
+          groups.push({
+            id: g.id,
+            name: g.name,
+            creatorKey: g.creator_key,
+            members: Array.from(memberSet),
+            isGroup: true,
+            createdAt: g.created_at || ""
+          });
+        }
+      }
+
+      const conversations = [...groups, ...Array.from(convMap.values())];
+      return jsonOk({ ok: true, conversations, groups, canCreateGroup: true });
     }
 
     if (url.pathname === "/api/messages" && request.method === "POST") {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
       if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để nhắn tin.", 401);
-      if (await isUserBlocked(myKey)) return jsonErr("Tài khoản của bạn đang bị hạn chế nhắn tin.", 403);
-      if (!(await checkRateLimit("message", myKey, 50))) {
-        return jsonErr("Bạn gửi tin nhắn quá nhanh, vui lòng thử lại sau 1 phút.", 429);
-      }
 
       const body = await request.json().catch(() => ({}));
       const recipientKey = String(body.recipient || body.to || body.peer || body.userId || "")
@@ -2263,15 +2282,19 @@ export default {
 
       if (!recipientKey) return jsonErr("Thiếu người nhận tin nhắn.", 400);
       if (!content) return jsonErr("Nội dung tin nhắn không được để trống.", 400);
-      if (content.length > 2000) return jsonErr("Tin nhắn tối đa 2000 ký tự.", 400);
 
       await ensureSchema(env.DB);
+      const profMap = await loadProfileMap(env.DB);
+      const myProf = profMap.get(myKey);
+      const senderName = String(myProf?.name || currentUser.name || currentUser.email || "Thành viên").trim();
+      const senderPicture = String(myProf?.picture || currentUser.picture || "").trim();
+
       const msg = {
         id: crypto.randomUUID(),
         sender_key: myKey,
         recipient_key: recipientKey,
-        sender_name: currentUser.name || currentUser.email || "Thành viên",
-        sender_picture: currentUser.picture || "",
+        sender_name: senderName,
+        sender_picture: senderPicture,
         content,
         created_at: new Date().toISOString()
       };
@@ -2293,142 +2316,178 @@ export default {
 
       await createNotification({
         recipientKey,
-        actor: currentUser,
+        actor: { ...currentUser, name: senderName, picture: senderPicture },
         type: "message",
-        message: `${msg.sender_name} đã gửi tin nhắn cho bạn.`,
+        message: `${senderName} đã gửi tin nhắn cho bạn.`,
         targetId: myKey
       });
 
       return jsonOk({ ok: true, message: msg }, 201);
     }
 
-    // 16. Báo cáo & Quản trị an toàn
-    if (url.pathname === "/api/reports" && request.method === "POST") {
+    // Tạo nhóm nhắn tin & tin nhắn nhóm
+    if (url.pathname === "/api/groups" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
-      if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để báo cáo.", 401);
+      if (!myKey || !env.DB) return jsonOk({ ok: true, groups: [] });
+
+      await ensureSchema(env.DB);
+      const groupRows = await safeAll(
+        env.DB,
+        `SELECT id, name, creator_key, members_json, created_at FROM message_groups ORDER BY rowid DESC LIMIT 50`
+      );
+      const groups = groupRows
+        .map((g) => {
+          let members = [];
+          try {
+            members = JSON.parse(g.members_json || "[]");
+          } catch {}
+          const normMembers = Array.from(
+            new Set(members.map((m) => String(m || "").trim().toLowerCase()).filter(Boolean))
+          );
+          return {
+            id: g.id,
+            name: g.name,
+            creatorKey: g.creator_key,
+            members: normMembers,
+            isGroup: true,
+            createdAt: g.created_at || ""
+          };
+        })
+        .filter((g) => g.members.includes(myKey) || String(g.creatorKey || "").toLowerCase() === myKey);
+
+      return jsonOk({ ok: true, groups });
+    }
+
+    if (url.pathname === "/api/groups" && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      const myKey = getUserKey(currentUser);
+      if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để tạo nhóm.", 401);
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
       const body = await request.json().catch(() => ({}));
-      const targetType = String(body.targetType || body.target_type || "post").trim();
-      const targetId = String(body.targetId || body.target_id || body.postId || "").trim();
-      const reason = String(body.reason || "Nội dung không phù hợp cộng đồng").trim();
+      const groupName = String(body.name || body.groupName || body.title || "").trim();
+      const rawMembers = Array.isArray(body.members)
+        ? body.members
+        : String(body.members || "")
+            .split(/[,\n;]/)
+            .map((s) => s.trim());
 
-      if (!targetId) return jsonErr("Thiếu mục cần báo cáo.", 400);
-      await ensureSchema(env.DB);
-      await safeRun(
-        env.DB,
-        `INSERT INTO content_reports (id, reporter_key, target_type, target_id, reason, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'open', ?6)`,
-        [crypto.randomUUID(), myKey, targetType, targetId, reason, new Date().toISOString()]
+      if (!groupName) return jsonErr("Vui lòng nhập tên nhóm.", 400);
+
+      const memberSet = new Set(
+        [myKey, ...rawMembers.map((m) => String(m || "").trim().toLowerCase()).filter(Boolean)]
       );
 
-      return jsonOk({ ok: true, message: "Đã gửi báo cáo tới khu vực quản trị." }, 201);
-    }
-
-    if (url.pathname === "/api/admin/overview" && request.method === "GET") {
-      const currentUser = await getCurrentUser();
-      if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
-      if (!env.DB) return jsonOk({ ok: true, flaggedPosts: [], reports: [], users: [] });
-
       await ensureSchema(env.DB);
-      const postHasStatus = await hasColumn(env.DB, "posts", "status");
-      const postHasModReason = await hasColumn(env.DB, "posts", "moderation_reason");
-      const profHasBlocked = await hasColumn(env.DB, "user_profiles", "blocked");
+      const group = {
+        id: `grp-${crypto.randomUUID().slice(0, 10)}`,
+        name: groupName,
+        creatorKey: myKey,
+        members: Array.from(memberSet),
+        isGroup: true,
+        createdAt: new Date().toISOString()
+      };
 
-      const [flagged, reports, users] = await Promise.all([
-        postHasStatus
-          ? safeAll(
-              env.DB,
-              `SELECT id, content,
-                      COALESCE(author_name, author_email, 'Thành viên') AS author_name,
-                      COALESCE(author_email, '') AS author_email,
-                      status,
-                      ${postHasModReason ? "COALESCE(moderation_reason, '')" : "''"} AS moderation_reason,
-                      COALESCE(created_at, '') AS created_at
-               FROM posts WHERE status = 'flagged' OR status = 'hidden' ORDER BY rowid DESC LIMIT 50`
-            )
-          : Promise.resolve([]),
-        safeAll(
-          env.DB,
-          `SELECT id, reporter_key, target_type, target_id, reason, status, created_at
-           FROM content_reports WHERE status = 'open' ORDER BY rowid DESC LIMIT 50`
-        ),
-        safeAll(
-          env.DB,
-          `SELECT COALESCE(user_key, email, name) AS user_key,
-                  COALESCE(email, '') AS email,
-                  COALESCE(name, email, 'Thành viên') AS name,
-                  ${profHasBlocked ? "COALESCE(blocked, 0)" : "0"} AS blocked
-           FROM user_profiles ORDER BY rowid DESC LIMIT 50`
-        )
-      ]);
+      await safeRun(
+        env.DB,
+        `INSERT INTO message_groups (id, name, creator_key, members_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)`,
+        [group.id, group.name, group.creatorKey, JSON.stringify(group.members), group.createdAt]
+      );
 
-      return jsonOk({
-        ok: true,
-        isAdmin: isAdminUser(currentUser),
-        flaggedPosts: flagged,
-        reports,
-        users
-      });
+      return jsonOk({ ok: true, group }, 201);
     }
 
-    if (url.pathname === "/api/admin/moderate" && request.method === "POST") {
+    const groupMsgMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/messages$/);
+    if (groupMsgMatch && request.method === "GET") {
       const currentUser = await getCurrentUser();
-      if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
-      if (!isAdminUser(currentUser)) {
-        return jsonErr("Tài khoản này chưa được cấp quyền quản trị viên.", 403);
-      }
+      const myKey = getUserKey(currentUser);
+      if (!myKey || !env.DB) return jsonOk({ ok: true, messages: [] });
 
+      const groupId = decodeURIComponent(groupMsgMatch[1]);
+      await ensureSchema(env.DB);
+      const messages = await safeAll(
+        env.DB,
+        `SELECT id, group_id, sender_key,
+                COALESCE(sender_name, sender_key, 'Thành viên') AS sender_name,
+                COALESCE(sender_picture, '') AS sender_picture,
+                COALESCE(content, '') AS content,
+                COALESCE(created_at, '') AS created_at
+         FROM group_messages WHERE group_id = ?1 ORDER BY rowid ASC LIMIT 150`,
+        [groupId]
+      );
+
+      return jsonOk({ ok: true, groupId, messages });
+    }
+
+    if (groupMsgMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      const myKey = getUserKey(currentUser);
+      if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để gửi tin nhắn nhóm.", 401);
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const groupId = decodeURIComponent(groupMsgMatch[1]);
       const body = await request.json().catch(() => ({}));
-      const postId = String(body.postId || body.post_id || "").trim();
-      const action = String(body.action || "").trim().toLowerCase();
-
-      if (!postId || !["approve", "hide", "delete"].includes(action)) {
-        return jsonErr("Tham số kiểm duyệt không hợp lệ.", 400);
-      }
+      const content = String(body.content || body.text || body.message || "").trim();
+      if (!content) return jsonErr("Nội dung tin nhắn không được để trống.", 400);
 
       await ensureSchema(env.DB);
-      if (action === "delete") {
-        await safeRun(env.DB, `DELETE FROM comments WHERE post_id = ?1`, [postId]);
-        await safeRun(env.DB, `DELETE FROM post_reactions WHERE post_id = ?1`, [postId]);
-        await safeRun(env.DB, `DELETE FROM poll_votes WHERE post_id = ?1`, [postId]);
-        await safeRun(env.DB, `DELETE FROM posts WHERE id = ?1`, [postId]);
-      } else if (await hasColumn(env.DB, "posts", "status")) {
-        const nextStatus = action === "approve" ? "approved" : "hidden";
-        await safeRun(env.DB, `UPDATE posts SET status = ?1 WHERE id = ?2`, [nextStatus, postId]);
+      const profMap = await loadProfileMap(env.DB);
+      const myProf = profMap.get(myKey);
+      const senderName = String(myProf?.name || currentUser.name || currentUser.email || "Thành viên").trim();
+      const senderPicture = String(myProf?.picture || currentUser.picture || "").trim();
+
+      const msg = {
+        id: crypto.randomUUID(),
+        group_id: groupId,
+        sender_key: myKey,
+        sender_name: senderName,
+        sender_picture: senderPicture,
+        content,
+        created_at: new Date().toISOString()
+      };
+
+      await safeRun(
+        env.DB,
+        `INSERT INTO group_messages (id, group_id, sender_key, sender_name, sender_picture, content, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+        [
+          msg.id,
+          msg.group_id,
+          msg.sender_key,
+          msg.sender_name,
+          msg.sender_picture,
+          msg.content,
+          msg.created_at
+        ]
+      );
+
+      const grp = await safeFirst(
+        env.DB,
+        `SELECT name, members_json FROM message_groups WHERE id = ?1 LIMIT 1`,
+        [groupId]
+      );
+      if (grp?.members_json) {
+        let members = [];
+        try {
+          members = JSON.parse(grp.members_json || "[]");
+        } catch {}
+        for (const m of members) {
+          const mKey = String(m || "").trim().toLowerCase();
+          if (mKey && mKey !== myKey) {
+            await createNotification({
+              recipientKey: mKey,
+              actor: { ...currentUser, name: senderName, picture: senderPicture },
+              type: "group_message",
+              message: `${senderName} trong nhóm "${grp.name || "Nhóm chat"}": ${content.slice(0, 60)}`,
+              targetId: groupId
+            });
+          }
+        }
       }
 
-      await safeRun(env.DB, `UPDATE content_reports SET status = 'resolved' WHERE target_id = ?1`, [
-        postId
-      ]);
-
-      return jsonOk({ ok: true, postId, action });
-    }
-
-    if (url.pathname === "/api/admin/block" && request.method === "POST") {
-      const currentUser = await getCurrentUser();
-      if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
-      if (!isAdminUser(currentUser)) {
-        return jsonErr("Tài khoản này chưa được cấp quyền quản trị viên.", 403);
-      }
-
-      const body = await request.json().catch(() => ({}));
-      const targetKey = String(body.userKey || body.user_key || body.email || "")
-        .trim()
-        .toLowerCase();
-      const blocked = body.blocked === false || Number(body.blocked) === 0 ? 0 : 1;
-
-      if (!targetKey) return jsonErr("Thiếu tài khoản mục tiêu.", 400);
-      await ensureSchema(env.DB);
-      if (await hasColumn(env.DB, "user_profiles", "blocked")) {
-        await safeRun(
-          env.DB,
-          `UPDATE user_profiles SET blocked = ?1 WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`,
-          [blocked, targetKey]
-        );
-      }
-
-      return jsonOk({ ok: true, userKey: targetKey, blocked: blocked === 1 });
+      return jsonOk({ ok: true, message: msg }, 201);
     }
 
     if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
