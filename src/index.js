@@ -3016,11 +3016,3 @@ export default {
     return jsonErr("Không tìm thấy đường dẫn.", 404);
   }
 };
-```
-
-### Lưu ý khi triển khai trên Cloudflare Workers
-- **Bindings cần thiết trong `wrangler.toml` / Dashboard**:
-  - `DB`: Cloudflare D1 Database (tự động tạo & nâng cấp bảng ở lần request đầu).
-  - `ASSETS`: Thư mục chứa `index.html`.
-  - `MEDIA` (hoặc `BUCKET` / `R2`): R2 Bucket nếu muốn lưu ảnh lên tới 8MB (nếu chưa gắn R2, hệ thống tự fallback lưu ảnh ≤ 1.5MB vào bảng `media_assets` trong D1).
-  - `AI` (hoặc `CF_AI_TOKEN` + `CF_ACCOUNT_ID`): Workers AI (không bắt buộc — nếu chưa gắn thì bộ lọc từ khóa + chống spam theo lịch sử DB vẫn hoạt 
