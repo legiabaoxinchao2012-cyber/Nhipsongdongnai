@@ -4,13 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Nhịp sống Đồng Nai — Mạng xã hội kết nối người trẻ Đồng Nai</title>
-    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Google Fonts: Outfit & Plus Jakarta Sans -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-    <!-- Font Awesome 6 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
     <script>
@@ -99,7 +96,7 @@
     </div>
 
     <!-- ====================================================================================
-         GIAI ĐOẠN 1: CỔNG ĐĂNG NHẬP BẮT BUỘC (AUTH GATE — CHƯA ĐĂNG NHẬP)
+         GIAI ĐOẠN 1: CỔNG ĐĂNG NHẬP BẮT BUỘC
          ==================================================================================== -->
     <div id="auth-gate-screen" class="hidden min-h-screen auth-mesh-bg text-white flex items-center justify-center p-4 sm:p-6 lg:p-10 relative overflow-hidden">
         <div class="absolute -top-24 -left-24 w-96 h-96 bg-brand-500/20 rounded-full blur-3xl pointer-events-none"></div>
@@ -191,11 +188,11 @@
     </div>
 
     <!-- ====================================================================================
-         GIAI ĐOẠN 2: THIẾT LẬP HỒ SƠ LẦN ĐẦU (3 BƯỚC TRONG 1 KHUNG)
+         GIAI ĐOẠN 2: THIẾT LẬP HỒ SƠ LẦN ĐẦU (BAO GỒM MÃ GIỚI THIỆU TÙY CHỌN)
          ==================================================================================== -->
-    <div id="onboarding-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-        <div class="bg-white rounded-[2rem] max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-pop">
-            <div class="text-center mb-6">
+    <div id="onboarding-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
+        <div class="bg-white rounded-[2rem] max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-pop my-auto">
+            <div class="text-center mb-5">
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 text-brand-700 text-xs font-bold mb-2">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Thiết lập hồ sơ lần đầu
                 </span>
@@ -203,7 +200,7 @@
                 <p id="ob-email-note" class="text-xs sm:text-sm text-slate-500 mt-1"></p>
             </div>
 
-            <form onsubmit="submitOnboarding(event)" class="space-y-5">
+            <form onsubmit="submitOnboarding(event)" class="space-y-4">
                 <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
                     <div class="flex items-center justify-between mb-3">
                         <span class="text-xs font-bold uppercase tracking-wider text-brand-700">Bước 1 • Ảnh đại diện</span>
@@ -246,6 +243,21 @@
                     </p>
                 </div>
 
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-brand-700 mb-1.5">
+                        Bước 4 • Mã giới thiệu <span class="text-slate-400 font-normal lowercase">(không bắt buộc)</span>
+                    </label>
+                    <div class="relative">
+                        <i class="fa-solid fa-ticket absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+                        <input id="ob-referral-code" type="text" maxlength="24"
+                               oninput="checkReferralRealtime(this.value)"
+                               placeholder="Nhập mã giới thiệu nếu có (bỏ trống nếu không)..."
+                               class="w-full pl-10 pr-10 py-3 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 outline-none text-sm font-mono font-bold uppercase transition-all">
+                        <span id="ob-referral-icon" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm"></span>
+                    </div>
+                    <div id="ob-referral-preview" class="hidden mt-2"></div>
+                </div>
+
                 <div class="flex items-center gap-2.5 pt-1">
                     <button type="button" onclick="logout()" class="px-4 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm transition-all">
                         Hủy
@@ -271,18 +283,24 @@
                 <span class="font-display font-extrabold text-base text-slate-900">Nhịp sống Đồng Nai</span>
             </button>
             <div class="flex items-center gap-2">
+                <button id="mobile-admin-btn" onclick="navigateTo('/admin')" title="Quản trị & An toàn" class="hidden w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                    <i class="fa-solid fa-shield-halved text-sm"></i>
+                </button>
                 <button onclick="navigateTo('/saved')" title="Đã lưu" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
                     <i class="fa-solid fa-bookmark text-sm"></i>
                 </button>
                 <button onclick="openComposeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">
                     + Đăng bài
                 </button>
+                <button onclick="logout()" title="Đăng xuất" class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center">
+                    <i class="fa-solid fa-right-from-bracket text-sm"></i>
+                </button>
             </div>
         </header>
 
         <div class="max-w-7xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-6 px-0 sm:px-4 lg:px-6">
-            <aside class="hidden lg:flex lg:col-span-3 flex-col justify-between sticky top-0 h-screen py-5 pr-2">
-                <div class="space-y-6">
+            <aside class="hidden lg:flex lg:col-span-3 flex-col justify-between sticky top-0 h-screen overflow-y-auto py-5 pr-2">
+                <div class="space-y-5">
                     <button onclick="navigateTo('/feed')" class="flex items-center gap-3 px-3 text-left group">
                         <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-brand-500 via-emerald-500 to-sunset-500 flex items-center justify-center text-white text-xl shadow-lg shadow-brand-500/25 group-hover:scale-105 transition-transform">
                             <i class="fa-solid fa-wave-square"></i>
@@ -326,7 +344,7 @@
                     </button>
                 </div>
 
-                <div class="pt-4 border-t border-slate-200/80">
+                <div class="pt-4 mt-4 border-t border-slate-200/80 shrink-0 space-y-2">
                     <div class="p-3 rounded-2xl bg-white border border-slate-200/80 shadow-sm flex items-center justify-between gap-2">
                         <button onclick="navigateToMyProfile()" class="flex items-center gap-2.5 min-w-0 text-left">
                             <img id="sidebar-user-avatar" src="" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
@@ -335,8 +353,9 @@
                                 <div id="sidebar-user-handle" class="text-xs text-slate-500 truncate"></div>
                             </div>
                         </button>
-                        <button onclick="logout()" title="Đăng xuất" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors">
-                            <i class="fa-solid fa-right-from-bracket text-sm"></i>
+                        <button onclick="logout()" title="Đăng xuất" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors">
+                            <i class="fa-solid fa-right-from-bracket"></i>
+                            <span>Đăng xuất</span>
                         </button>
                     </div>
                 </div>
@@ -643,6 +662,7 @@
 
         let onboardingAvatarUrl = '';
         let usernameTimer = null;
+        let referralTimer = null;
 
         function openOnboardingModal(gp) {
             onboardingAvatarUrl = gp.picture || DEFAULT_AVATAR;
@@ -651,6 +671,10 @@
             document.getElementById('ob-display-name').value = gp.name || '';
             const suggested = (gp.email || 'user').split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 20);
             document.getElementById('ob-username').value = suggested;
+            document.getElementById('ob-referral-code').value = '';
+            document.getElementById('ob-referral-icon').innerHTML = '';
+            document.getElementById('ob-referral-preview').classList.add('hidden');
+            document.getElementById('ob-referral-preview').innerHTML = '';
             checkUsernameRealtime(suggested);
 
             const modal = document.getElementById('onboarding-modal');
@@ -690,14 +714,56 @@
             }, 220);
         }
 
+        function checkReferralRealtime(val) {
+            const iconEl = document.getElementById('ob-referral-icon');
+            const prevEl = document.getElementById('ob-referral-preview');
+            const code = String(val || '').trim().toUpperCase();
+            clearTimeout(referralTimer);
+
+            if (!code) {
+                iconEl.innerHTML = '';
+                prevEl.classList.add('hidden');
+                prevEl.innerHTML = '';
+                return;
+            }
+
+            iconEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-slate-400"></i>';
+            referralTimer = setTimeout(async () => {
+                try {
+                    const res = await fetch('/api/referrals/lookup?code=' + encodeURIComponent(code), { credentials: 'same-origin' });
+                    const data = await res.json();
+                    if (data.found && data.referral) {
+                        const ref = data.referral;
+                        const isPremium = ref.accountTier === 'premium';
+                        iconEl.innerHTML = '<i class="fa-solid fa-circle-check text-brand-600"></i>';
+                        prevEl.className = `mt-2 p-3.5 rounded-2xl border text-xs space-y-1 ${isPremium ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-brand-50 border-brand-200 text-brand-900'}`;
+                        prevEl.innerHTML = `
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold"><i class="fa-solid fa-user-check mr-1.5"></i>Người giới thiệu: ${escapeHtml(ref.referrerName)}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isPremium ? 'bg-amber-400/30 text-amber-900' : 'bg-brand-600 text-white'}">${escapeHtml(ref.accountTierLabel)}</span>
+                            </div>
+                            ${ref.privilegeText ? `<p class="opacity-90 leading-relaxed"><strong>Đặc quyền:</strong> ${escapeHtml(ref.privilegeText)}</p>` : ''}
+                        `;
+                        prevEl.classList.remove('hidden');
+                    } else {
+                        iconEl.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-500"></i>';
+                        prevEl.className = 'mt-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-600';
+                        prevEl.textContent = data.message || 'Mã giới thiệu không tồn tại hoặc đã bị xóa.';
+                        prevEl.classList.remove('hidden');
+                    }
+                } catch {}
+            }, 220);
+        }
+
         async function submitOnboarding(e) {
             e.preventDefault();
             try {
                 const displayName = document.getElementById('ob-display-name').value.trim();
                 const username = document.getElementById('ob-username').value.trim().toLowerCase();
+                const referralCode = document.getElementById('ob-referral-code').value.trim().toUpperCase();
                 const res = await apiFetch('/api/auth/onboarding', {
                     method: 'POST',
-                    body: JSON.stringify({ displayName, username, avatar: onboardingAvatarUrl })
+                    body: JSON.stringify({ displayName, username, avatar: onboardingAvatarUrl, referralCode })
                 });
                 currentUser = res.user;
                 document.getElementById('onboarding-modal').classList.add('hidden');
@@ -725,7 +791,9 @@
             document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
             document.getElementById('sidebar-user-name').textContent = currentUser.displayName || currentUser.username;
             document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
-            document.getElementById('nav-admin-btn').classList.toggle('hidden', currentUser.role !== 'admin');
+            const isAdmin = currentUser.role === 'admin';
+            document.getElementById('nav-admin-btn').classList.toggle('hidden', !isAdmin);
+            document.getElementById('mobile-admin-btn')?.classList.toggle('hidden', !isAdmin);
 
             connectRealtimeSocket();
             refreshBadges();
@@ -754,7 +822,9 @@
                 if (!msg) return;
                 const conv = conversationsCache.find(c => c.id === msg.conversationId);
                 if (conv) {
-                    conv.messages.push(msg);
+                    if (!conv.messages.some(m => m.id === msg.id)) {
+                        conv.messages.push(msg);
+                    }
                     conv.lastMessage = msg;
                     if (msg.senderId !== currentUser.id && currentRoute === '/messages' && activeConversationId === msg.conversationId) {
                         apiFetch(`/api/conversations/${conv.id}/seen`, { method: 'POST' }).catch(() => {});
@@ -851,9 +921,32 @@
             if (currentUser) navigateTo('/u/' + currentUser.username);
         }
 
+        function buildReferralBannerHTML(userObj) {
+            if (!userObj || (!userObj.referralCode && !userObj.accountTier)) return '';
+            const isPremium = userObj.accountTier === 'premium';
+            const tierLabel = userObj.accountTierLabel || (isPremium ? 'TÀI KHOẢN CAO CẤP' : 'TÀI KHOẢN THƯỜNG');
+            return `
+                <div class="rounded-3xl border p-4 sm:p-5 shadow-sm ${isPremium ? 'bg-gradient-to-r from-amber-50 via-orange-50 to-yellow-50 border-amber-300' : 'bg-gradient-to-r from-brand-50 to-emerald-50 border-brand-200'}">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${isPremium ? 'bg-amber-500 text-white' : 'bg-brand-600 text-white'}">
+                            <i class="fa-solid ${isPremium ? 'fa-crown' : 'fa-id-badge'}"></i>
+                            <span>${escapeHtml(tierLabel)}</span>
+                        </span>
+                        ${userObj.referralCode ? `<span class="text-xs font-mono font-bold ${isPremium ? 'text-amber-800' : 'text-brand-800'}">Mã: ${escapeHtml(userObj.referralCode)}</span>` : ''}
+                    </div>
+                    <div class="text-xs sm:text-sm space-y-1 ${isPremium ? 'text-amber-950' : 'text-slate-800'}">
+                        ${userObj.referrerName ? `<p><strong>Người giới thiệu:</strong> ${escapeHtml(userObj.referrerName)}</p>` : ''}
+                        ${userObj.privilegeText ? `<p><strong>Đặc quyền:</strong> ${escapeHtml(userObj.privilegeText)}</p>` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
         async function renderFeedView() {
             const container = document.getElementById('view-feed');
+            const referralBannerHtml = buildReferralBannerHTML(currentUser);
             container.innerHTML = `
+                ${referralBannerHtml}
                 <div class="bg-white/90 backdrop-blur-md sticky top-14 lg:top-3 z-20 rounded-2xl border border-slate-200/80 p-1.5 shadow-sm grid grid-cols-2 gap-1">
                     <button onclick="feedTab='for_you'; renderFeedView()" class="py-2.5 rounded-xl text-sm font-bold transition-all ${feedTab === 'for_you' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">
                         <i class="fa-solid fa-sparkles mr-1.5 ${feedTab === 'for_you' ? 'text-amber-300' : ''}"></i>Dành cho bạn
@@ -995,7 +1088,7 @@
                     popup.classList.remove('hidden');
                     popup.innerHTML = res.users.map(u => `
                         <button type="button" onclick="insertMention('${prefix}', '${escapeHtml(u.username)}')" class="w-full p-2 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left">
-                            <img src="${u.avatar || DEFAULT_AVATAR}" class="w-7 h-7 rounded-full">
+                            <img src="${u.avatar || DEFAULT_AVATAR}" class="w-7 h-7 rounded-full object-cover">
                             <div>
                                 <div class="text-xs font-bold text-slate-800">${escapeHtml(u.displayName)}</div>
                                 <div class="text-[11px] text-slate-500">@${escapeHtml(u.username)}</div>
@@ -1336,7 +1429,7 @@
                         </div>
                     ` : ''}
                     <form onsubmit="submitComment(event)" class="flex items-center gap-2.5">
-                        <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200">
+                        <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200 object-cover">
                         <input id="comment-input" type="text" required placeholder="${replyTarget ? 'Trả lời @' + replyTarget.author.username + '...' : 'Viết bình luận của bạn...'}"
                                class="flex-1 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 focus:border-brand-500 outline-none text-sm">
                         <button type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
@@ -1350,13 +1443,14 @@
             const cAuthor = safeAuthor(c.author);
             const isPinned = post.pinnedCommentId === c.id;
             const isPostOwner = post.authorId && post.authorId === currentUser.id;
+            const canRecallRoot = (cAuthor.id === currentUser.id) || isPostOwner || (currentUser.role === 'admin');
             const replies = allComments.filter(r => r.parentId === c.id);
 
             return `
                 <div class="space-y-2.5">
                     <div class="flex items-start gap-2.5 ${isPinned ? 'p-3 rounded-2xl bg-amber-50/70 border border-amber-200' : ''}">
                         <button onclick="closeCommentsModal(); navigateTo('/u/${cAuthor.username}')" class="shrink-0">
-                            <img src="${cAuthor.avatar}" class="w-8 h-8 rounded-full border border-slate-200">
+                            <img src="${cAuthor.avatar}" class="w-8 h-8 rounded-full border border-slate-200 object-cover">
                         </button>
                         <div class="flex-1 min-w-0">
                             ${isPinned ? `<div class="text-[10px] font-bold text-amber-700 mb-1"><i class="fa-solid fa-thumbtack mr-1"></i>Bình luận được tác giả ghim</div>` : ''}
@@ -1369,6 +1463,7 @@
                                 <span>${timeAgo(c.createdAt)}</span>
                                 <button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
                                 ${isPostOwner ? `<button onclick="togglePinComment('${post.id}', '${c.id}')" class="hover:text-amber-600">${isPinned ? 'Bỏ ghim' : 'Ghim bình luận'}</button>` : ''}
+                                ${canRecallRoot ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}
                             </div>
                         </div>
                     </div>
@@ -1376,9 +1471,10 @@
                         <div class="pl-8 sm:pl-10 space-y-2 border-l-2 border-slate-100 ml-4">
                             ${replies.map(r => {
                                 const rAuthor = safeAuthor(r.author);
+                                const canRecallReply = (rAuthor.id === currentUser.id) || isPostOwner || (currentUser.role === 'admin');
                                 return `
                                     <div class="flex items-start gap-2">
-                                        <img src="${rAuthor.avatar}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0">
+                                        <img src="${rAuthor.avatar}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0 object-cover">
                                         <div class="flex-1 min-w-0">
                                             <div class="bg-slate-100/80 rounded-2xl px-3 py-2 inline-block max-w-full">
                                                 <span class="font-bold text-xs text-slate-900">${escapeHtml(rAuthor.displayName)}</span>
@@ -1388,6 +1484,7 @@
                                             <div class="flex items-center gap-3 mt-0.5 px-1 text-[11px] text-slate-400 font-semibold">
                                                 <span>${timeAgo(r.createdAt)}</span>
                                                 <button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
+                                                ${canRecallReply ? `<button onclick="deleteComment('${r.id}')" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}
                                             </div>
                                         </div>
                                     </div>
@@ -1397,6 +1494,17 @@
                     ` : ''}
                 </div>
             `;
+        }
+
+        async function deleteComment(commentId) {
+            try {
+                await apiFetch(`/api/comments/${commentId}`, { method: 'DELETE' });
+                showToast('Đã thu hồi bình luận!', 'success');
+                await renderCommentsModal();
+                renderCurrentRoute();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
         }
 
         async function togglePinComment(postId, commentId) {
@@ -1480,7 +1588,7 @@
                                     return `
                                     <div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
                                         <button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
-                                            <img src="${su.avatar}" class="w-10 h-10 rounded-full shrink-0">
+                                            <img src="${su.avatar}" class="w-10 h-10 rounded-full shrink-0 object-cover">
                                             <div class="min-w-0">
                                                 <div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div>
                                                 <div class="text-xs text-slate-500 truncate">@${su.username}</div>
@@ -1552,9 +1660,10 @@
                         <div class="px-5 sm:px-7 pb-6">
                             <div class="flex flex-wrap items-end justify-between gap-3 -mt-12 mb-4 relative z-10">
                                 <img src="${user.avatar}" class="w-24 h-24 rounded-3xl object-cover border-4 border-white shadow-lg bg-white">
-                                <div class="flex items-center gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
                                     ${isOwn ? `
                                         <button onclick="openEditProfileModal()" class="px-4 py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-pen mr-1.5"></i>Chỉnh sửa hồ sơ</button>
+                                        <button onclick="logout()" class="px-4 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-right-from-bracket mr-1.5"></i>Đăng xuất</button>
                                     ` : `
                                         <button onclick="toggleFollow('${user.id}')" class="px-5 py-2 rounded-2xl text-xs sm:text-sm font-bold shadow-sm ${user.isFollowing ? 'bg-slate-100 text-slate-800 hover:bg-rose-50 hover:text-rose-600' : 'bg-brand-600 hover:bg-brand-700 text-white'}">${user.isFollowing ? 'Đang theo dõi' : '+ Theo dõi'}</button>
                                         <button onclick="startChatWith('${user.id}')" class="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm"><i class="fa-regular fa-paper-plane mr-1.5"></i>Nhắn tin</button>
@@ -1580,6 +1689,7 @@
                             <button onclick="profileSubTab='likes'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'likes' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Đã thích</button>
                         </div>
                     </div>
+                    ${buildReferralBannerHTML(user)}
                     <div class="space-y-4">${tabHtml}</div>
                 `;
             } catch (err) {
@@ -1620,9 +1730,11 @@
                 currentUser = res.user;
                 document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
                 document.getElementById('sidebar-user-name').textContent = currentUser.displayName;
+                document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
                 closeEditProfileModal();
+                renderRightSidebar();
                 renderProfileView(currentUser.username);
-                showToast('Đã cập nhật hồ sơ!', 'success');
+                showToast('Đã đồng bộ cập nhật hồ sơ!', 'success');
             } catch (err) { showToast(err.message, 'error'); }
         }
 
@@ -1670,7 +1782,7 @@
                         return `
                         <button onclick="handleNotificationClick('${n.id}')" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors ${n.isRead ? '' : 'bg-brand-50/40'}">
                             <div class="relative shrink-0">
-                                <img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200">
+                                <img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover">
                                 <span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || ''}</span>
                             </div>
                             <div class="flex-1 min-w-0">
@@ -1704,8 +1816,12 @@
 
         async function renderMessagesView() {
             const container = document.getElementById('view-messages');
-            const { conversations } = await apiFetch('/api/conversations');
-            conversationsCache = Array.isArray(conversations) ? conversations : [];
+            const [convRes, usersRes] = await Promise.all([
+                apiFetch('/api/conversations'),
+                apiFetch('/api/users/suggestions').catch(() => ({ users: [] }))
+            ]);
+            conversationsCache = Array.isArray(convRes.conversations) ? convRes.conversations : [];
+            const allUsers = Array.isArray(usersRes.users) ? usersRes.users : [];
             if (!activeConversationId && conversationsCache.length > 0) activeConversationId = conversationsCache[0].id;
             const activeConv = conversationsCache.find(c => c.id === activeConversationId);
 
@@ -1721,15 +1837,23 @@
             container.innerHTML = `
                 <div class="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-8.5rem)] lg:h-[calc(100vh-3rem)]">
                     <div class="md:col-span-5 border-r border-slate-100 flex flex-col overflow-hidden ${activeConv ? 'hidden md:flex' : 'flex'}">
-                        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
-                            <h2 class="font-display font-bold text-lg text-slate-900">Tin nhắn</h2>
-                            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 text-[11px] font-bold">Realtime</span>
+                        <div class="p-4 border-b border-slate-100 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h2 class="font-display font-bold text-lg text-slate-900">Tin nhắn riêng</h2>
+                                <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 text-[11px] font-bold">1-1</span>
+                            </div>
+                            ${allUsers.length > 0 ? `
+                                <select onchange="if(this.value){ startChatWith(this.value); this.value=''; }" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 outline-none focus:border-brand-500">
+                                    <option value="">+ Nhắn tin với thành viên...</option>
+                                    ${allUsers.map(u => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.displayName)} (@${escapeHtml(u.username)})</option>`).join('')}
+                                </select>
+                            ` : ''}
                         </div>
                         <div class="flex-1 overflow-y-auto divide-y divide-slate-50">
                             ${conversationsCache.length === 0 ? `
                                 <div class="p-6 text-center text-xs text-slate-400 space-y-2">
                                     <p>Chưa có cuộc trò chuyện nào.</p>
-                                    <p>Khi có thành viên khác tham gia, bạn có thể vào trang cá nhân của họ và bấm <strong>Nhắn tin</strong>.</p>
+                                    <p>Chọn thành viên ở ô phía trên hoặc vào trang cá nhân của họ và bấm <strong>Nhắn tin</strong>.</p>
                                 </div>` : ''}
                             ${conversationsCache.map(c => {
                                 const cp = safeAuthor(c.partner);
@@ -1737,7 +1861,7 @@
                                 return `
                                     <button onclick="activeConversationId='${c.id}'; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}">
                                         <div class="relative shrink-0">
-                                            <img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200">
+                                            <img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover">
                                             ${online ? `<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
                                         </div>
                                         <div class="flex-1 min-w-0">
@@ -1763,7 +1887,7 @@
                                     <button onclick="activeConversationId=null; renderMessagesView()" class="md:hidden w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-xs"></i></button>
                                     <button onclick="navigateTo('/u/${partner.username}')" class="flex items-center gap-2.5 text-left">
                                         <div class="relative">
-                                            <img src="${partner.avatar}" class="w-9 h-9 rounded-full border border-slate-200">
+                                            <img src="${partner.avatar}" class="w-9 h-9 rounded-full border border-slate-200 object-cover">
                                             ${isPartnerOnline ? `<span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}
                                         </div>
                                         <div>
@@ -1816,7 +1940,7 @@
                         ` : `
                             <div class="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
                                 <i class="fa-regular fa-paper-plane text-4xl mb-3"></i>
-                                <p class="text-sm font-semibold">Chọn một cuộc trò chuyện để bắt đầu nhắn tin</p>
+                                <p class="text-sm font-semibold">Chọn một thành viên để bắt đầu nhắn tin riêng</p>
                             </div>
                         `}
                     </div>
@@ -1843,19 +1967,51 @@
             document.getElementById('chat-emoji-picker').classList.add('hidden');
             inp.focus();
         }
-        function sendChatMessage(e) {
+        async function sendChatMessage(e) {
             e.preventDefault();
             const inp = document.getElementById('chat-text-input');
             const text = inp.value.trim();
-            if (!text || !activeConversationId || !socket) return;
-            socket.emit('chat:send', { conversationId: activeConversationId, text });
-            socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
+            if (!text || !activeConversationId) return;
             inp.value = '';
+            try {
+                const res = await apiFetch(`/api/conversations/${encodeURIComponent(activeConversationId)}/messages`, {
+                    method: 'POST',
+                    body: JSON.stringify({ text })
+                });
+                if (socket) socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
+                if (res.message) {
+                    const conv = conversationsCache.find(c => c.id === activeConversationId);
+                    if (conv) {
+                        if (!conv.messages.some(m => m.id === res.message.id)) conv.messages.push(res.message);
+                        conv.lastMessage = res.message;
+                    }
+                    renderMessagesView();
+                }
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
         }
         async function sendChatImage(event) {
-            if (!event.target.files.length || !activeConversationId || !socket) return;
-            const urls = await uploadFilesToServer(event.target.files);
-            if (urls[0]) socket.emit('chat:send', { conversationId: activeConversationId, text: '', image: urls[0] });
+            if (!event.target.files.length || !activeConversationId) return;
+            try {
+                const urls = await uploadFilesToServer(event.target.files);
+                if (urls[0]) {
+                    const res = await apiFetch(`/api/conversations/${encodeURIComponent(activeConversationId)}/messages`, {
+                        method: 'POST',
+                        body: JSON.stringify({ text: '', image: urls[0] })
+                    });
+                    if (res.message) {
+                        const conv = conversationsCache.find(c => c.id === activeConversationId);
+                        if (conv) {
+                            if (!conv.messages.some(m => m.id === res.message.id)) conv.messages.push(res.message);
+                            conv.lastMessage = res.message;
+                        }
+                        renderMessagesView();
+                    }
+                }
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
         }
 
         function openReportModal(postId) {
@@ -1902,7 +2058,7 @@
                     const bu = safeAuthor(u);
                     return `
                     <div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between">
-                        <div class="flex items-center gap-2.5"><img src="${bu.avatar}" class="w-9 h-9 rounded-full"><div><div class="font-bold text-sm">${escapeHtml(bu.displayName)}</div><div class="text-xs text-slate-500">@${bu.username}</div></div></div>
+                        <div class="flex items-center gap-2.5"><img src="${bu.avatar}" class="w-9 h-9 rounded-full object-cover"><div><div class="font-bold text-sm">${escapeHtml(bu.displayName)}</div><div class="text-xs text-slate-500">@${bu.username}</div></div></div>
                         <button onclick="blockUser('${u.id}').then(openBlockedUsersModal)" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold">Bỏ chặn</button>
                     </div>
                 `; }).join('');
@@ -1918,8 +2074,13 @@
 
         async function renderAdminView() {
             const container = document.getElementById('view-admin');
-            const { reports, stats } = await apiFetch('/api/admin/reports');
-            const list = Array.isArray(reports) ? reports : [];
+            const [repRes, refRes] = await Promise.all([
+                apiFetch('/api/admin/reports'),
+                currentUser.canManageReferrals ? apiFetch('/api/admin/referrals').catch(() => ({ referrals: [] })) : Promise.resolve({ referrals: [] })
+            ]);
+            const list = Array.isArray(repRes.reports) ? repRes.reports : [];
+            const stats = repRes.stats || {};
+            const referrals = Array.isArray(refRes.referrals) ? refRes.referrals : [];
             document.getElementById('nav-admin-badge').textContent = stats.pendingCount || 0;
 
             container.innerHTML = `
@@ -1932,7 +2093,71 @@
                         <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.bannedUsersCount || 0}</div><div class="text-[11px]">Tài khoản đã khóa</div></div>
                     </div>
                 </div>
+
+                ${currentUser.canManageReferrals ? `
+                    <div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+                        <div>
+                            <h3 class="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-ticket text-brand-600"></i>
+                                <span>Quản lý Mã giới thiệu (Chỉ 2 QTV)</span>
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-0.5">Người dùng nhập mã khi đăng ký sẽ hiện Tên người giới thiệu, Loại tài khoản &amp; Đặc quyền.</p>
+                        </div>
+
+                        <form onsubmit="createReferralCode(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Mã giới thiệu *</label>
+                                <input id="ref-code-input" type="text" required minlength="3" maxlength="24" placeholder="VD: VIP2026" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono font-bold uppercase outline-none focus:border-brand-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Tên người giới thiệu *</label>
+                                <input id="ref-name-input" type="text" required maxlength="60" placeholder="VD: Nguyễn Văn A" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold outline-none focus:border-brand-500">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Loại tài khoản *</label>
+                                <select id="ref-tier-select" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold outline-none focus:border-brand-500">
+                                    <option value="normal">TÀI KHOẢN THƯỜNG</option>
+                                    <option value="premium">TÀI KHOẢN CAO CẤP</option>
+                                </select>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Nội dung đặc quyền</label>
+                                <textarea id="ref-privilege-input" rows="2" maxlength="300" placeholder="Nhập quyền lợi đặc biệt của mã này..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm outline-none focus:border-brand-500"></textarea>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <button type="submit" class="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold shadow">
+                                    <i class="fa-solid fa-plus mr-1.5"></i>Tạo mã giới thiệu
+                                </button>
+                            </div>
+                        </form>
+
+                        <div class="space-y-2.5">
+                            ${referrals.length === 0 ? `<p class="text-xs text-slate-400 text-center py-3">Chưa tạo mã giới thiệu nào.</p>` : ''}
+                            ${referrals.map(r => {
+                                const isPremium = r.accountTier === 'premium';
+                                return `
+                                    <div class="p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                                        <div class="space-y-1 min-w-0 flex-1">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold">${escapeHtml(r.code)}</span>
+                                                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${isPremium ? 'bg-amber-100 text-amber-900' : 'bg-brand-50 text-brand-700'}">${escapeHtml(r.accountTierLabel)}</span>
+                                                <span class="text-[11px] text-slate-400">${r.usedCount || 0} lượt dùng</span>
+                                            </div>
+                                            <div class="text-xs text-slate-800"><strong>Người giới thiệu:</strong> ${escapeHtml(r.referrerName)}</div>
+                                            ${r.privilegeText ? `<div class="text-xs text-slate-600"><strong>Đặc quyền:</strong> ${escapeHtml(r.privilegeText)}</div>` : ''}
+                                        </div>
+                                        <button onclick="deleteReferralCode('${escapeHtml(r.code)}')" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold shrink-0">
+                                            <i class="fa-solid fa-trash-can mr-1"></i>Xóa mã
+                                        </button>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+
                 <div class="space-y-3">
+                    <h3 class="font-display font-bold text-lg text-slate-900 px-1">Danh sách Báo cáo vi phạm</h3>
                     ${list.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có báo cáo vi phạm nào.</div>` : ''}
                     ${list.map(r => `
                         <div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
@@ -1953,6 +2178,35 @@
                     `).join('')}
                 </div>
             `;
+        }
+
+        async function createReferralCode(e) {
+            e.preventDefault();
+            try {
+                await apiFetch('/api/admin/referrals', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        code: document.getElementById('ref-code-input').value.trim().toUpperCase(),
+                        referrerName: document.getElementById('ref-name-input').value.trim(),
+                        accountTier: document.getElementById('ref-tier-select').value,
+                        privilegeText: document.getElementById('ref-privilege-input').value.trim()
+                    })
+                });
+                showToast('Đã tạo mã giới thiệu mới!', 'success');
+                renderAdminView();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        async function deleteReferralCode(code) {
+            try {
+                await apiFetch('/api/admin/referrals/' + encodeURIComponent(code), { method: 'DELETE' });
+                showToast('Đã xóa mã giới thiệu ' + code, 'success');
+                renderAdminView();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
         }
 
         async function adminAction(reportId, action) {
@@ -1982,7 +2236,7 @@
                         return `
                         <div class="flex items-center justify-between gap-2">
                             <button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left">
-                                <img src="${su.avatar}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0">
+                                <img src="${su.avatar}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0 object-cover">
                                 <div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div>
                             </button>
                             <button onclick="toggleFollow('${u.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${u.isFollowing ? 'bg-slate-100 text-slate-700' : 'bg-slate-900 hover:bg-brand-600 text-white'}">${u.isFollowing ? 'Đang theo dõi' : 'Theo dõi'}</button>
@@ -2009,7 +2263,7 @@
                             ${hashtags.map(t => `<button onclick="exploreFilterTag='${escapeHtml(t.tag)}'; navigateTo('/explore'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-xs">#</div><div><div class="text-xs font-bold">${escapeHtml(t.tag)}</div><div class="text-[11px] text-slate-500">${t.count} bài</div></div></button>`).join('')}
                             ${users.map(u => {
                                 const su = safeAuthor(u);
-                                return `<button onclick="navigateTo('/u/${su.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${su.avatar}" class="w-8 h-8 rounded-full"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${su.username}</div></div></button>`;
+                                return `<button onclick="navigateTo('/u/${su.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${su.avatar}" class="w-8 h-8 rounded-full object-cover"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${su.username}</div></div></button>`;
                             }).join('')}
                         `;
                     dropdown.classList.remove('hidden');
