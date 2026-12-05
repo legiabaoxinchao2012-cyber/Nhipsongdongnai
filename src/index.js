@@ -1054,8 +1054,6 @@ export default {
       }
 
       const lock = await checkAccountLock(env.DB, user);
-      return jsonOk({ authenticated: true, user: mergedUser, lock });
-      const lock = await checkAccountLock(env.DB, user);
       const onboarding = await checkOnboardingStatus(env.DB, mergedUser);
       return jsonOk({ authenticated: true, user: mergedUser, lock, onboarding });
     }
