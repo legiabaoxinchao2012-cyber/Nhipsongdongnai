@@ -146,8 +146,7 @@ export default {
     const signPayload = async (payloadB64) => {
       const key = await getSigningKey();
       const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
-      const sigBytes = new Uint8Array(sigBuf);
-      return bytesToBase64(sigBytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      return bytesToBase64(new Uint8Array(sigBuf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
     };
 
     const verifySignature = async (payloadB64, sigB64) => {
@@ -216,14 +215,23 @@ export default {
       return "u_" + arr.map((b) => b.toString(16).padStart(2, "0")).join("");
     };
 
-    const isAdminEmail = (email) => {
-      if (!email) return false;
-      const emailLower = String(email).trim().toLowerCase();
+    const DEFAULT_ADMIN_EMAILS = [
+      "hoangthuyet0919818788@gmail.com",
+      "legiabaoxinchao2012@gmail.com"
+    ];
+
+    const getAllAdminEmails = () => {
       const envAdmins = String(env.ADMIN_EMAILS || "")
         .split(",")
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
-      return envAdmins.includes(emailLower);
+      return Array.from(new Set([...DEFAULT_ADMIN_EMAILS, ...envAdmins]));
+    };
+
+    const isAdminEmail = (email) => {
+      if (!email) return false;
+      const emailLower = String(email).trim().toLowerCase();
+      return getAllAdminEmails().includes(emailLower);
     };
 
     const getUserKey = (user) =>
@@ -232,8 +240,8 @@ export default {
         .toLowerCase();
 
     // ==================== 2. D1 SAFE HELPERS & SCHEMA ====================
-    const colCache = globalThis.__nsdnColCacheV7 || (globalThis.__nsdnColCacheV7 = new Map());
-    const globalCache = globalThis.__nsdnSchemaReadyV7 || (globalThis.__nsdnSchemaReadyV7 = new Set());
+    const colCache = globalThis.__nsdnColCacheV8 || (globalThis.__nsdnColCacheV8 = new Map());
+    const globalCache = globalThis.__nsdnSchemaReadyV8 || (globalThis.__nsdnSchemaReadyV8 = new Set());
 
     const getTableColumns = async (db, tableName) => {
       if (!db || !tableName) return new Set();
@@ -294,8 +302,19 @@ export default {
       }
     };
 
+    const runWithError = async (db, sql, params = []) => {
+      if (!db) return { ok: false, error: "Chưa kết nối D1." };
+      try {
+        const stmt = params.length ? db.prepare(sql).bind(...params) : db.prepare(sql);
+        await stmt.run();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: String(err?.message || err) };
+      }
+    };
+
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v7")) return;
+      if (!db || globalCache.has("v8")) return;
 
       const createStatements = [
         `CREATE TABLE IF NOT EXISTS user_profiles (
@@ -428,9 +447,9 @@ export default {
         )`,
         `CREATE TABLE IF NOT EXISTS reports (
           id TEXT PRIMARY KEY,
-          reporter_key TEXT NOT NULL,
+          reporter_key TEXT NOT NULL DEFAULT '',
           reporter_username TEXT NOT NULL DEFAULT '',
-          target_post_id TEXT NOT NULL,
+          target_post_id TEXT NOT NULL DEFAULT '',
           reason TEXT NOT NULL DEFAULT '',
           note TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'pending',
@@ -441,7 +460,6 @@ export default {
 
       for (const sql of createStatements) await safeRun(db, sql);
 
-      // Migrate existing tables gracefully
       await ensureColumn(db, "user_profiles", "id", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "user_profiles", "username", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "user_profiles", "cover", "TEXT NOT NULL DEFAULT 'from-brand-500 to-sunset-500'");
@@ -480,12 +498,25 @@ export default {
       await ensureColumn(db, "notifications", "actor_id", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "notifications", "created_ts", "INTEGER NOT NULL DEFAULT 0");
 
+      await ensureColumn(db, "conversations", "typing_user_key", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "conversations", "typing_until", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "conversations", "updated_at", "INTEGER NOT NULL DEFAULT 0");
+
       await ensureColumn(db, "direct_messages", "conversation_id", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "direct_messages", "image_url", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "direct_messages", "is_seen", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "direct_messages", "created_ts", "INTEGER NOT NULL DEFAULT 0");
 
-      globalCache.add("v7");
+      await ensureColumn(db, "reports", "reporter_key", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "reporter_username", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "target_post_id", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "reason", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "note", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "status", "TEXT NOT NULL DEFAULT 'pending'");
+      await ensureColumn(db, "reports", "created_at", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "reports", "created_ts", "INTEGER NOT NULL DEFAULT 0");
+
+      globalCache.add("v8");
     };
 
     // ==================== 3. USER & PROFILE HYDRATION ====================
@@ -495,7 +526,7 @@ export default {
       const username = String(row?.username || makeHandle(email || row?.name || fallback.name)).trim();
       const displayName = String(row?.name || fallback.name || email || username || "Thành viên").trim();
       const avatar = String(row?.picture || fallback.picture || "").trim();
-      const isAdm = isAdminEmail(email) || row?.role === "admin";
+      const isAdm = isAdminEmail(email || userKey) || row?.role === "admin";
       return {
         id: String(row?.id || fallback.id || username || "member"),
         userKey,
@@ -579,7 +610,7 @@ export default {
       const username = String(parsed.username || makeHandle(email || parsed.name)).trim();
       const displayName = String(parsed.displayName || parsed.name || email || "Thành viên").trim();
       const avatar = String(parsed.avatar || parsed.picture || "").trim();
-      const isAdm = isAdminEmail(email);
+      const isAdm = isAdminEmail(email || userKey);
 
       return {
         id: String(parsed.id || (await makeStableUserId(userKey))),
@@ -984,7 +1015,6 @@ export default {
         for (const r of bRows) myBookmarkSet.add(String(r.post_id));
       }
 
-      // Poll votes mapped to user IDs per option index
       const allPollVotes = await safeAll(env.DB, `SELECT post_id, user_key, user_id, option_index, option_id FROM poll_votes`);
       const pollVotesByPost = new Map();
       for (const v of allPollVotes) {
@@ -1182,7 +1212,6 @@ export default {
           }
         }
 
-        // First-time user or incomplete onboarding -> store onboarding cookie & open modal on `/`
         const onboardingCookie = await buildOnboardingCookie({
           id: String(googleUser.id || (await makeStableUserId(userKey))),
           email,
@@ -1398,7 +1427,6 @@ export default {
       (url.pathname === "/api/upload" || url.pathname === "/api/media") &&
       request.method === "POST"
     ) {
-      // Allow avatar upload both for logged-in users and during onboarding
       let user = await getCurrentUser();
       let actorKey = getUserKey(user);
       if (!user) {
@@ -1593,7 +1621,7 @@ export default {
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
 
-      const savedOk = await safeRun(
+      const insertRes = await runWithError(
         env.DB,
         `INSERT INTO posts (
            id, content, image_url, images_json, author_id, author_key, author_name, author_email, author_picture,
@@ -1617,9 +1645,8 @@ export default {
           JSON.stringify(pollOptions)
         ]
       );
-      if (!savedOk) return jsonErr("Không thể lưu bài viết vào database D1.", 500);
+      if (!insertRes.ok) return jsonErr(`Không thể lưu bài viết: ${insertRes.error}`, 500);
 
-      // @mention notifications
       const mentions = Array.from(new Set(content.match(/@([a-zA-Z0-9_]+)/g) || []));
       for (const m of mentions) {
         const uname = m.slice(1).toLowerCase();
@@ -1728,7 +1755,6 @@ export default {
       return jsonOk({ ok: true, deleted: true, postId });
     }
 
-    // Reactions: like / repost / bookmark
     const reactionMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(like|repost|bookmark|save)$/);
     if (reactionMatch && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
@@ -1801,7 +1827,6 @@ export default {
       });
     }
 
-    // Poll vote
     const pollVoteMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(?:poll\/)?vote$/);
     if (pollVoteMatch && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
@@ -1872,7 +1897,6 @@ export default {
       return jsonOk({ ok: true, poll: updated?.poll || null, post: updated });
     }
 
-    // Pin post on profile
     const pinPostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/pin$/);
     if (pinPostMatch && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
@@ -1906,7 +1930,6 @@ export default {
       return jsonOk({ ok: true, pinnedPostId: nextPinned || null });
     }
 
-    // Comments: GET, POST, pin-comment, DELETE
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     if (postCommentsMatch && request.method === "GET") {
       const currentUser = await getCurrentUser();
@@ -2167,7 +2190,7 @@ export default {
         const matches = String(r.content || "").match(/#[a-zA-Z0-9_À-ỹ]+/g) || [];
         for (const raw of matches) {
           const lower = raw.toLowerCase();
-          if (!q || lower.includes(q.startsWith("#") ? q : q)) {
+          if (!q || lower.includes(q)) {
             const entry = tagMap.get(lower) || { tag: raw, count: 0 };
             entry.count += 1;
             tagMap.set(lower, entry);
@@ -2202,7 +2225,6 @@ export default {
       return jsonOk({ ok: true, users });
     }
 
-    // MUST come BEFORE /api/users/:username
     if (url.pathname === "/api/users/me/blocked" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
@@ -2342,7 +2364,6 @@ export default {
           `INSERT INTO user_blocks (id, blocker_key, blocked_key, created_at) VALUES (?1, ?2, ?3, ?4)`,
           [crypto.randomUUID(), user.userKey, targetKey, new Date().toISOString()]
         );
-        // Unfollow mutually upon block
         await safeRun(
           env.DB,
           `DELETE FROM user_follows WHERE (LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2) OR (LOWER(follower_key) = ?2 AND LOWER(target_key) = ?1)`,
@@ -2407,7 +2428,6 @@ export default {
         [currentUser.userKey]
       );
 
-      // Group notifications by (type, target_id, is_read) for clean UI display
       const groupedMap = new Map();
       let unreadCount = 0;
 
@@ -2709,6 +2729,15 @@ export default {
         [currentUser.userKey]
       );
 
+      let pendingReports = null;
+      if (currentUser.role === "admin") {
+        const repRow = await safeFirst(
+          env.DB,
+          `SELECT COUNT(*) AS total FROM reports WHERE COALESCE(status, 'pending') = 'pending'`
+        );
+        pendingReports = Number(repRow?.total || 0);
+      }
+
       const since = Number(url.searchParams.get("since") || 0);
       const convId = String(url.searchParams.get("convId") || "").trim();
 
@@ -2751,6 +2780,7 @@ export default {
         ok: true,
         onlineIds,
         unreadNotifs: Number(notifRow?.total || 0),
+        pendingReports,
         newMessages,
         partnerTyping,
         seenInActiveConv,
@@ -2758,7 +2788,6 @@ export default {
       });
     }
 
-    // Serve lightweight Socket.IO-compatible realtime client for index.html
     if (url.pathname === "/api/realtime-client.js" && request.method === "GET") {
       const js = `
 (function () {
@@ -2774,6 +2803,7 @@ export default {
     var seenMsgIds = new Set();
     var lastPollTs = Date.now() - 2000;
     var lastUnreadNotifs = -1;
+    var lastPendingReports = -1;
     var lastTypingState = false;
     var closed = false;
 
@@ -2802,6 +2832,15 @@ export default {
           lastUnreadNotifs = data.unreadNotifs;
         }
 
+        if (typeof data.pendingReports === "number") {
+          var badge = document.getElementById("nav-admin-badge");
+          if (badge) badge.textContent = data.pendingReports;
+          if (lastPendingReports !== -1 && data.pendingReports > lastPendingReports && typeof window.showToast === "function") {
+            window.showToast("Có báo cáo vi phạm mới cần duyệt!", "warning");
+          }
+          lastPendingReports = data.pendingReports;
+        }
+
         if (Array.isArray(data.newMessages)) {
           for (var i = 0; i < data.newMessages.length; i++) {
             var m = data.newMessages[i];
@@ -2826,7 +2865,7 @@ export default {
     }
 
     var timer = setInterval(poll, 2500);
-    setTimeout(poll, 300);
+    setTimeout(poll, 250);
 
     return {
       on: function (ev, fn) {
@@ -2892,7 +2931,7 @@ export default {
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
       const body = await request.json().catch(() => ({}));
-      const targetPostId = String(body.targetPostId || "").trim();
+      const targetPostId = String(body.targetPostId || body.postId || "").trim();
       const reason = String(body.reason || "").trim();
       const note = String(body.note || "").trim();
       if (!targetPostId || !reason) return jsonErr("Thiếu thông tin báo cáo.", 400);
@@ -2900,12 +2939,29 @@ export default {
       await ensureSchema(env.DB);
       const reportId = crypto.randomUUID();
       const nowMs = Date.now();
-      await safeRun(
+      const insertRes = await runWithError(
         env.DB,
         `INSERT INTO reports (id, reporter_key, reporter_username, target_post_id, reason, note, status, created_at, created_ts)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
         [reportId, user.userKey, user.username, targetPostId, reason, note, new Date(nowMs).toISOString(), nowMs]
       );
+      if (!insertRes.ok) {
+        return jsonErr(`Không thể lưu báo cáo vào database: ${insertRes.error}`, 500);
+      }
+
+      // Notify all Admins immediately when a report arrives
+      const adminTargets = new Set(getAllAdminEmails());
+      const adminRows = await safeAll(env.DB, `SELECT user_key FROM user_profiles WHERE role = 'admin'`);
+      for (const a of adminRows) if (a.user_key) adminTargets.add(String(a.user_key).toLowerCase());
+      for (const adminKey of adminTargets) {
+        await createNotification({
+          recipientKey: adminKey,
+          actor: user,
+          type: "mention",
+          text: `đã gửi báo cáo vi phạm (${reason})`,
+          targetId: targetPostId
+        });
+      }
 
       return jsonOk({ ok: true, id: reportId }, 201);
     }
@@ -2924,24 +2980,35 @@ export default {
       const reports = [];
       for (const r of rows) {
         const postRow = await safeFirst(env.DB, `SELECT * FROM posts WHERE id = ?1 LIMIT 1`, [r.target_post_id]);
-        const postAuthorProf = postRow
-          ? profiles.byKey.get(String(postRow.author_key || postRow.author_email || "").toLowerCase())
-          : null;
+        let postAuthor = null;
+        if (postRow) {
+          const aKey = String(postRow.author_key || postRow.author_email || "").trim().toLowerCase();
+          const aId = String(postRow.author_id || "").trim().toLowerCase();
+          const prof = profiles.byKey.get(aKey) || profiles.byId.get(aId) || null;
+          postAuthor = formatPublicAuthor(prof, {
+            id: postRow.author_id || aKey,
+            userKey: aKey,
+            email: postRow.author_email,
+            name: postRow.author_name,
+            picture: postRow.author_picture
+          });
+        }
+
         reports.push({
           id: r.id,
           reason: r.reason,
           note: r.note,
-          status: r.status,
-          reporterUsername: r.reporter_username,
+          status: r.status || "pending",
+          reporterUsername: r.reporter_username || r.reporter_key || "user",
           createdAt: toTs(Number(r.created_ts) || r.created_at),
           post: postRow
             ? { id: postRow.id, content: postRow.content, isHidden: postRow.status === "hidden" }
             : null,
-          postAuthor: postAuthorProf ? formatPublicAuthor(postAuthorProf) : null
+          postAuthor
         });
       }
 
-      const pendingCount = rows.filter((r) => r.status === "pending").length;
+      const pendingCount = reports.filter((r) => r.status === "pending").length;
       const hiddenRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'hidden'`);
       const bannedRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM user_profiles WHERE permanently_banned = 1`);
 
@@ -2977,18 +3044,59 @@ export default {
       } else if (action === "ban_user" && report.target_post_id) {
         const postRow = await safeFirst(
           env.DB,
-          `SELECT author_key, author_email FROM posts WHERE id = ?1 LIMIT 1`,
+          `SELECT author_key, author_email, author_id, author_name FROM posts WHERE id = ?1 LIMIT 1`,
           [report.target_post_id]
         );
-        const targetKey = String(postRow?.author_key || postRow?.author_email || "").toLowerCase();
-        if (targetKey && !isAdminEmail(targetKey)) {
+        if (!postRow) return jsonErr("Không tìm thấy bài viết để xác định tài khoản.", 404);
+
+        const targetProf =
+          (await resolveProfileByAny(env.DB, postRow.author_key)) ||
+          (await resolveProfileByAny(env.DB, postRow.author_email)) ||
+          (await resolveProfileByAny(env.DB, postRow.author_id));
+
+        const targetKey = String(
+          targetProf?.user_key || postRow.author_key || postRow.author_email || postRow.author_id || ""
+        )
+          .trim()
+          .toLowerCase();
+
+        if (!targetKey) return jsonErr("Không xác định được tài khoản tác giả.", 400);
+        if (isAdminEmail(targetKey) || (targetProf?.email && isAdminEmail(targetProf.email))) {
+          return jsonErr("Không thể khóa tài khoản Quản trị viên.", 403);
+        }
+
+        const banReason = "Tài khoản đã bị Quản trị viên khóa do vi phạm tiêu chuẩn cộng đồng.";
+        if (targetProf) {
           await safeRun(
             env.DB,
-            `UPDATE user_profiles SET permanently_banned = 1, ban_reason = 'Tài khoản đã bị Quản trị viên khóa do vi phạm tiêu chuẩn cộng đồng.' WHERE LOWER(user_key) = ?1`,
-            [targetKey]
+            `UPDATE user_profiles SET permanently_banned = 1, ban_reason = ?1, updated_at = ?2
+             WHERE LOWER(user_key) = ?3 OR LOWER(email) = ?3 OR LOWER(id) = ?4`,
+            [banReason, new Date().toISOString(), targetKey, String(postRow.author_id || "").toLowerCase()]
           );
-          await safeRun(env.DB, `UPDATE posts SET status = 'hidden' WHERE LOWER(author_key) = ?1`, [targetKey]);
+        } else {
+          await safeRun(
+            env.DB,
+            `INSERT INTO user_profiles (user_key, id, email, username, name, permanently_banned, ban_reason, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)
+             ON CONFLICT(user_key) DO UPDATE SET permanently_banned = 1, ban_reason = excluded.ban_reason`,
+            [
+              targetKey,
+              String(postRow.author_id || (await makeStableUserId(targetKey))),
+              String(postRow.author_email || targetKey),
+              makeHandle(postRow.author_email || postRow.author_name || targetKey),
+              String(postRow.author_name || "Thành viên"),
+              banReason,
+              new Date().toISOString()
+            ]
+          );
         }
+
+        await safeRun(
+          env.DB,
+          `UPDATE posts SET status = 'hidden'
+           WHERE LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2`,
+          [targetKey, String(postRow.author_id || targetProf?.id || "")]
+        );
       }
 
       await safeRun(env.DB, `UPDATE reports SET status = 'resolved' WHERE id = ?1`, [reportId]);
