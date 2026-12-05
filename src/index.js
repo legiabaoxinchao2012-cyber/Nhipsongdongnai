@@ -394,7 +394,12 @@ export default {
       await ensureColumn(db, "user_profiles", "ban_reason", "TEXT DEFAULT ''");
       await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
+      await ensureColumn(db, "user_profiles", "face_verified", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "user_profiles", "birth_date", "TEXT DEFAULT ''");
+      await ensureColumn(db, "user_profiles", "phone", "TEXT DEFAULT ''");
+      await ensureColumn(db, "user_profiles", "onboarding_completed", "INTEGER NOT NULL DEFAULT 0");
 
+      globalCache.add("v6");
       globalCache.add("v6");
     };
 
@@ -482,6 +487,38 @@ export default {
       }
 
       return { locked: false };
+    };
+    const checkOnboardingStatus = async (db, user) => {
+      const uKey = getUserKey(user);
+      if (!db || !uKey) return { completed: false, faceVerified: false };
+      await ensureProfileRow(db, user);
+
+      const row = await safeFirst(
+        db,
+        `SELECT COALESCE(face_verified, 0) AS face_verified,
+                COALESCE(birth_date, '') AS birth_date,
+                COALESCE(phone, '') AS phone,
+                COALESCE(email, '') AS email,
+                COALESCE(onboarding_completed, 0) AS onboarding_completed
+         FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+        [uKey]
+      );
+
+      const faceVerified = Number(row?.face_verified || 0) === 1;
+      const hasInfo = Boolean(
+        String(row?.birth_date || "").trim() &&
+        String(row?.phone || "").trim() &&
+        String(row?.email || user?.email || "").trim()
+      );
+      const completed = Number(row?.onboarding_completed || 0) === 1 && faceVerified && hasInfo;
+
+      return {
+        completed,
+        faceVerified,
+        birthDate: String(row?.birth_date || ""),
+        phone: String(row?.phone || ""),
+        email: String(row?.email || user?.email || "")
+      };
     };
 
     // Áp dụng hình phạt:
@@ -1018,8 +1055,95 @@ export default {
 
       const lock = await checkAccountLock(env.DB, user);
       return jsonOk({ authenticated: true, user: mergedUser, lock });
+      const lock = await checkAccountLock(env.DB, user);
+      const onboarding = await checkOnboardingStatus(env.DB, mergedUser);
+      return jsonOk({ authenticated: true, user: mergedUser, lock, onboarding });
+    }
+if (url.pathname === "/api/onboarding/verify-face" && request.method === "POST") {
+      const user = await getCurrentUser();
+      const userKey = getUserKey(user);
+      if (!user || !userKey) return jsonErr("Bạn cần đăng nhập trước khi xác thực khuôn mặt.", 401);
+
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
+      const body = await request.json().catch(() => ({}));
+      const rawImage = String(body.image || body.photo || body.frame || "").trim();
+      const base64Part = rawImage.includes(",") ? rawImage.split(",")[1] : rawImage;
+
+      if (!base64Part || base64Part.length < 4000) {
+        return jsonErr("Ảnh chụp khuôn mặt chưa rõ hoặc thiếu dữ liệu camera. Vui lòng chụp lại.", 400);
+      }
+
+      try {
+        const bin = atob(base64Part);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        const nsfw = await inspectMedia18Plus({ mimeType: "image/jpeg", bytes });
+        if (nsfw.is18Plus) {
+          const punished = await applyPunishment(
+            env.DB,
+            user,
+            "nsfw_media",
+            "Ảnh/video 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
+          );
+          return jsonErr(punished.message, 403, { punishment: punished });
+        }
+      } catch {}
+
+      await ensureProfileRow(env.DB, user);
+      await safeRun(
+        env.DB,
+        `UPDATE user_profiles
+         SET face_verified = 1, updated_at = ?1
+         WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2`,
+        [new Date().toISOString(), userKey]
+      );
+
+      const status = await checkOnboardingStatus(env.DB, user);
+      return jsonOk({ ok: true, face_verified: true, onboarding: status });
     }
 
+    if (url.pathname === "/api/onboarding/complete" && request.method === "POST") {
+      const user = await getCurrentUser();
+      const userKey = getUserKey(user);
+      if (!user || !userKey) return jsonErr("Bạn cần đăng nhập trước khi cập nhật thông tin.", 401);
+
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
+      const body = await request.json().catch(() => ({}));
+      const birthDate = String(body.birth_date || body.birthDate || body.dob || "").trim();
+      const phone = String(body.phone || "").replace(/[^\d+]/g, "").trim();
+      const email = String(body.email || user.email || "").trim().toLowerCase();
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+        return jsonErr("Vui lòng chọn ngày tháng năm sinh hợp lệ.", 400);
+      }
+      if (!/^\+?\d{9,15}$/.test(phone)) {
+        return jsonErr("Số điện thoại không hợp lệ (cần từ 9 đến 15 chữ số).", 400);
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonErr("Địa chỉ Gmail không hợp lệ.", 400);
+      }
+
+      const currentStatus = await checkOnboardingStatus(env.DB, user);
+      if (!currentStatus.faceVerified) {
+        return jsonErr("Vui lòng xác thực khuôn mặt trước khi lưu thông tin tài khoản.", 400);
+      }
+
+      await ensureProfileRow(env.DB, user);
+      await safeRun(
+        env.DB,
+        `UPDATE user_profiles
+         SET birth_date = ?1, phone = ?2, email = ?3, onboarding_completed = 1, updated_at = ?4
+         WHERE LOWER(user_key) = ?5 OR LOWER(email) = ?5`,
+        [birthDate, phone, email, new Date().toISOString(), userKey]
+      );
+
+      const nextStatus = await checkOnboardingStatus(env.DB, { ...user, email });
+      return jsonOk({ ok: true, onboarding: nextStatus });
+    }
     // 4. Upload ảnh (kiểm tra khóa tài khoản & xóa ngay + khóa 5 tháng nếu 18+)
     const isUploadRoute =
       url.pathname === "/api/upload" ||
@@ -1033,7 +1157,14 @@ export default {
 
       const lock = await checkAccountLock(env.DB, user);
       if (lock.locked) return jsonErr(lock.message, 403, { lock });
-
+const ob = await checkOnboardingStatus(env.DB, user);
+      if (!ob.completed) {
+        return jsonErr(
+          "Vui lòng xác thực khuôn mặt và cập nhật ngày sinh, SĐT, Gmail trước khi sử dụng.",
+          403,
+          { code: "ONBOARDING_REQUIRED", onboarding: ob }
+        );
+      }
       try {
         const contentType = request.headers.get("Content-Type") || "";
         let bytes = null;
