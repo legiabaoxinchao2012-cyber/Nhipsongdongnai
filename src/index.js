@@ -1,4 +1,26 @@
 export default {
+  async scheduled(event, env, ctx) {
+    if (env.DB && typeof ctx?.waitUntil === "function") {
+      ctx.waitUntil((async () => {
+        try {
+          const rows = await env.DB
+            .prepare(`SELECT id, content, image_url, author_email, author_name FROM posts ORDER BY rowid DESC LIMIT 200`)
+            .all();
+          for (const p of rows?.results || []) {
+            const text = String(p.content || "");
+            const badWord = /\b(dm|dmm|dcm|đm|đmm|đcm|vcl|vl|vkl|cl|cc|đéo|đĩ|điếm|lồn|cặc|buồi|chó đẻ|súc vật|óc chó|khốn nạn)\b/i.test(text);
+            const badImg = /(nsfw|18\+|xxx|porn|nude|naked|khiêu dâm|khỏa thân)/i.test(String(p.image_url || ""));
+            if (badImg) {
+              await env.DB.prepare(`DELETE FROM posts WHERE id = ?1`).bind(p.id).run();
+            } else if (badWord) {
+              await env.DB.prepare(`DELETE FROM posts WHERE id = ?1`).bind(p.id).run();
+            }
+          }
+        } catch {}
+      })());
+    }
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const bucket = env.MEDIA || env.BUCKET || env.R2 || null;
@@ -168,7 +190,7 @@ export default {
         .trim()
         .toLowerCase();
 
-    const colCache = globalThis.__nsdnColCacheV5 || (globalThis.__nsdnColCacheV5 = new Map());
+    const colCache = globalThis.__nsdnColCacheV6 || (globalThis.__nsdnColCacheV6 = new Map());
 
     const getTableColumns = async (db, tableName) => {
       if (!db || !tableName) return new Set();
@@ -244,10 +266,10 @@ export default {
       return envAdmins.includes(emailLower);
     };
 
-    const globalCache = globalThis.__nsdnSchemaReadyV5 || (globalThis.__nsdnSchemaReadyV5 = new Set());
+    const globalCache = globalThis.__nsdnSchemaReadyV6 || (globalThis.__nsdnSchemaReadyV6 = new Set());
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v5")) return;
+      if (!db || globalCache.has("v6")) return;
 
       const createStatements = [
         `CREATE TABLE IF NOT EXISTS posts (
@@ -294,6 +316,11 @@ export default {
           name TEXT DEFAULT '',
           bio TEXT DEFAULT '',
           picture TEXT DEFAULT '',
+          spam_strikes INTEGER NOT NULL DEFAULT 0,
+          spam_penalty_minutes INTEGER NOT NULL DEFAULT 0,
+          suspended_until TEXT DEFAULT '',
+          permanently_banned INTEGER NOT NULL DEFAULT 0,
+          ban_reason TEXT DEFAULT '',
           updated_at TEXT NOT NULL DEFAULT ''
         )`,
         `CREATE TABLE IF NOT EXISTS user_follows (
@@ -360,10 +387,351 @@ export default {
       await ensureColumn(db, "posts", "poll_options_json", "TEXT DEFAULT '[]'");
       await ensureColumn(db, "posts", "status", "TEXT NOT NULL DEFAULT 'approved'");
       await ensureColumn(db, "user_profiles", "user_key", "TEXT DEFAULT ''");
+      await ensureColumn(db, "user_profiles", "spam_strikes", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "user_profiles", "spam_penalty_minutes", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "user_profiles", "suspended_until", "TEXT DEFAULT ''");
+      await ensureColumn(db, "user_profiles", "permanently_banned", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "user_profiles", "ban_reason", "TEXT DEFAULT ''");
       await ensureColumn(db, "poll_votes", "user_key", "TEXT DEFAULT ''");
       await ensureColumn(db, "post_reactions", "user_key", "TEXT DEFAULT ''");
 
-      globalCache.add("v5");
+      globalCache.add("v6");
+    };
+
+    const addMinutesIso = (dateObj, minutes) =>
+      new Date(dateObj.getTime() + minutes * 60 * 1000).toISOString();
+
+    const addDaysIso = (dateObj, days) =>
+      new Date(dateObj.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+
+    const addMonthsIso = (dateObj, months) => {
+      const d = new Date(dateObj.getTime());
+      d.setMonth(d.getMonth() + months);
+      return d.toISOString();
+    };
+
+    const normalizeText = (str = "") =>
+      String(str || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ");
+
+    const ensureProfileRow = async (db, user) => {
+      const uKey = getUserKey(user);
+      if (!db || !uKey) return null;
+      await ensureSchema(db);
+      await safeRun(
+        db,
+        `INSERT INTO user_profiles (user_key, email, name, bio, picture, updated_at)
+         VALUES (?1, ?2, ?3, '', ?4, ?5)
+         ON CONFLICT(user_key) DO NOTHING`,
+        [
+          uKey,
+          user?.email || "",
+          user?.name || user?.email || "Thành viên",
+          user?.picture || "",
+          new Date().toISOString()
+        ]
+      );
+      return await safeFirst(
+        db,
+        `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+        [uKey]
+      );
+    };
+
+    // Kiểm tra tài khoản đang bị khóa tạm thời (5m/nhân lên, 1 ngày, 5 tháng) hoặc khóa vĩnh viễn
+    const checkAccountLock = async (db, user) => {
+      const uKey = getUserKey(user);
+      if (!db || !uKey) return { locked: false };
+      await ensureSchema(db);
+
+      const row = await safeFirst(
+        db,
+        `SELECT COALESCE(permanently_banned, 0) AS permanently_banned,
+                COALESCE(suspended_until, '') AS suspended_until,
+                COALESCE(ban_reason, '') AS ban_reason
+         FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+        [uKey]
+      );
+      if (!row) return { locked: false };
+
+      if (Number(row.permanently_banned || 0) === 1) {
+        return {
+          locked: true,
+          permanentBan: true,
+          message:
+            row.ban_reason ||
+            "Tài khoản đã bị khóa vĩnh viễn do vi phạm spam vượt quá 180 phút."
+        };
+      }
+
+      if (row.suspended_until) {
+        const untilMs = Date.parse(row.suspended_until);
+        if (Number.isFinite(untilMs) && untilMs > Date.now()) {
+          const remainMin = Math.max(1, Math.ceil((untilMs - Date.now()) / 60000));
+          return {
+            locked: true,
+            permanentBan: false,
+            until: row.suspended_until,
+            message:
+              row.ban_reason ||
+              `Tài khoản đang bị khóa mọi thao tác (còn khoảng ${remainMin} phút, đến ${new Date(untilMs).toLocaleString("vi-VN")}).`
+          };
+        }
+      }
+
+      return { locked: false };
+    };
+
+    // Áp dụng hình phạt:
+    // - spam: 5 phút đầu, lặp lại nhân lên (5 -> 15 -> 45 -> 135...), vượt 180 phút => khóa vĩnh viễn
+    // - profanity: xóa nội dung/tin nhắn/bình luận/bài viết ngay lập tức + khóa 1 ngày
+    // - nsfw_media: xóa ảnh/video ngay lập tức + khóa 5 tháng
+    const applyPunishment = async (db, user, violationType, customReason = "") => {
+      const uKey = getUserKey(user);
+      if (!db || !uKey) return { punished: false };
+
+      const current = await ensureProfileRow(db, user);
+      const now = new Date();
+      const ts = now.toISOString();
+
+      if (violationType === "spam") {
+        const nextStrikes = Number(current?.spam_strikes || 0) + 1;
+        const stepMinutes = Math.round(5 * Math.pow(3, nextStrikes - 1));
+        const totalMinutes = Number(current?.spam_penalty_minutes || 0) + stepMinutes;
+
+        if (totalMinutes > 180 || stepMinutes > 180) {
+          const msg =
+            customReason ||
+            `Tài khoản bị khóa vĩnh viễn do lỗi spam vượt quá 180 phút (tổng mức vi phạm: ${totalMinutes} phút).`;
+          await safeRun(
+            db,
+            `UPDATE user_profiles
+             SET spam_strikes = ?1, spam_penalty_minutes = ?2, permanently_banned = 1, ban_reason = ?3, updated_at = ?4
+             WHERE LOWER(user_key) = ?5 OR LOWER(email) = ?5`,
+            [nextStrikes, totalMinutes, msg, ts, uKey]
+          );
+          return { punished: true, permanentBan: true, stepMinutes, totalMinutes, message: msg };
+        }
+
+        const untilIso = addMinutesIso(now, stepMinutes);
+        const msg =
+          customReason ||
+          `Phát hiện spam: cấm mọi thao tác trong ${stepMinutes} phút (tích lũy ${totalMinutes}/180 phút; vượt 180 phút sẽ khóa vĩnh viễn).`;
+        await safeRun(
+          db,
+          `UPDATE user_profiles
+           SET spam_strikes = ?1, spam_penalty_minutes = ?2, suspended_until = ?3, ban_reason = ?4, updated_at = ?5
+           WHERE LOWER(user_key) = ?6 OR LOWER(email) = ?6`,
+          [nextStrikes, totalMinutes, untilIso, msg, ts, uKey]
+        );
+        return { punished: true, permanentBan: false, stepMinutes, totalMinutes, until: untilIso, message: msg };
+      }
+
+      if (violationType === "profanity") {
+        const untilIso = addDaysIso(now, 1);
+        const msg =
+          customReason ||
+          "Nội dung/tin nhắn thô tục đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày.";
+        await safeRun(
+          db,
+          `UPDATE user_profiles
+           SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3
+           WHERE LOWER(user_key) = ?4 OR LOWER(email) = ?4`,
+          [untilIso, msg, ts, uKey]
+        );
+        return { punished: true, permanentBan: false, days: 1, until: untilIso, message: msg };
+      }
+
+      if (violationType === "nsfw_media") {
+        const untilIso = addMonthsIso(now, 5);
+        const msg =
+          customReason ||
+          "Ảnh/video 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng.";
+        await safeRun(
+          db,
+          `UPDATE user_profiles
+           SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3
+           WHERE LOWER(user_key) = ?4 OR LOWER(email) = ?4`,
+          [untilIso, msg, ts, uKey]
+        );
+        return { punished: true, permanentBan: false, months: 5, until: untilIso, message: msg };
+      }
+
+      return { punished: false };
+    };
+
+    const runAiModel = async (modelName, payload) => {
+      if (env.AI && typeof env.AI.run === "function") {
+        return await env.AI.run(modelName, payload);
+      }
+      const token = String(env.CF_AI_TOKEN || env.CLOUDFLARE_API_TOKEN || "").trim();
+      const accountId = String(env.CF_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+      if (!token || !accountId) return null;
+
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${modelName}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json?.result ?? json;
+    };
+
+    const parseJsonLoose = (raw) => {
+      if (!raw) return null;
+      if (typeof raw === "object") return raw;
+      const str = String(raw).trim();
+      try {
+        return JSON.parse(str);
+      } catch {
+        const match = str.match(/\{[\s\S]*\}/);
+        if (!match) return null;
+        try {
+          return JSON.parse(match[0]);
+        } catch {
+          return null;
+        }
+      }
+    };
+
+    // Kiểm tra văn bản (bài đăng, bình luận, tin nhắn 1-1, tin nhắn nhóm) => 'clean' | 'profanity' | 'spam'
+    const inspectTextViolation = async (db, user, text, channel = "post") => {
+      const clean = String(text || "").trim();
+      if (!clean) return { verdict: "clean" };
+
+      const profanityRxList = [
+        /\b(dm|dmm|dcm|đm|đmm|đcm|vcl|vl|vkl|cl|cc|đéo|đĩ|điếm|lồn|cặc|buồi|chó đẻ|súc vật|óc chó|ngu si|khốn nạn)\b/i,
+        /(địt|dit|đụ|du\s*má|vãi\s*(l|c|đ)|con\s*đĩ|thằng\s*khốn)/i
+      ];
+      for (const rx of profanityRxList) {
+        if (rx.test(clean)) {
+          return { verdict: "profanity", reason: "Phát hiện từ ngữ thô tục/xúc phạm." };
+        }
+      }
+
+      const uKey = getUserKey(user);
+      if (db && uKey) {
+        const norm = normalizeText(clean);
+        let recentRows = [];
+        if (channel === "post") {
+          recentRows = await safeAll(
+            db,
+            `SELECT content, created_at FROM posts WHERE LOWER(author_email) = ?1 OR LOWER(author_name) = ?1 ORDER BY rowid DESC LIMIT 6`,
+            [uKey]
+          );
+        } else if (channel === "comment") {
+          recentRows = await safeAll(
+            db,
+            `SELECT content, created_at FROM comments WHERE LOWER(author_email) = ?1 OR LOWER(author_name) = ?1 ORDER BY rowid DESC LIMIT 6`,
+            [uKey]
+          );
+        } else if (channel === "group_message") {
+          recentRows = await safeAll(
+            db,
+            `SELECT content, created_at FROM group_messages WHERE LOWER(sender_key) = ?1 ORDER BY rowid DESC LIMIT 6`,
+            [uKey]
+          );
+        } else {
+          recentRows = await safeAll(
+            db,
+            `SELECT content, created_at FROM direct_messages WHERE LOWER(sender_key) = ?1 ORDER BY rowid DESC LIMIT 6`,
+            [uKey]
+          );
+        }
+
+        const nowMs = Date.now();
+        let rapidCount = 0;
+        let repeatCount = 0;
+        for (const r of recentRows) {
+          const tMs = Date.parse(r.created_at || "");
+          if (Number.isFinite(tMs)) {
+            const diffSec = (nowMs - tMs) / 1000;
+            if (diffSec <= 25) rapidCount += 1;
+            if (diffSec <= 240 && norm && normalizeText(r.content || "") === norm) {
+              repeatCount += 1;
+            }
+          }
+        }
+        if (rapidCount >= 3 || repeatCount >= 2) {
+          return { verdict: "spam", reason: "Gửi nội dung lặp lại hoặc liên tục quá nhanh." };
+        }
+      }
+
+      try {
+        const aiRes = await runAiModel("@cf/meta/llama-3.1-8b-instruct", {
+          messages: [
+            {
+              role: "system",
+              content:
+                'Bạn là AI kiểm duyệt nội dung mạng xã hội tiếng Việt. Chỉ trả về JSON: {"verdict":"clean|profanity|spam"}. "profanity" nếu chửi bậy, tục tĩu, lăng mạ; "spam" nếu spam lặp lại/quảng cáo rác; còn lại "clean".'
+            },
+            { role: "user", content: clean.slice(0, 1200) }
+          ],
+          max_tokens: 80
+        });
+        const parsed = parseJsonLoose(aiRes?.response ?? aiRes);
+        if (parsed && ["clean", "profanity", "spam"].includes(parsed.verdict)) {
+          return { verdict: parsed.verdict };
+        }
+      } catch {}
+
+      return { verdict: "clean" };
+    };
+
+    // Kiểm tra ảnh/video 18+
+    const inspectMedia18Plus = async ({ mediaUrl = "", mimeType = "", bytes = null }) => {
+      const hint = `${mediaUrl} ${mimeType}`.toLowerCase();
+      const nsfwWords = [
+        "nsfw", "18+", "xxx", "porn", "nude", "naked", "sex", "erotic", "hentai", "khiêu dâm", "khỏa thân"
+      ];
+      if (nsfwWords.some((k) => hint.includes(k))) {
+        return { is18Plus: true };
+      }
+
+      if (bytes && bytes.byteLength > 0 && bytes.byteLength <= 4 * 1024 * 1024) {
+        try {
+          const arr = Array.from(bytes);
+          const aiRes = await runAiModel("@cf/microsoft/resnet-50", { image: arr });
+          const labels = Array.isArray(aiRes) ? aiRes : aiRes?.labels || [];
+          for (const item of labels) {
+            const lbl = String(item?.label || "").toLowerCase();
+            const score = Number(item?.score || 0);
+            if (score >= 0.65 && nsfwWords.some((k) => lbl.includes(k))) {
+              return { is18Plus: true };
+            }
+          }
+        } catch {}
+      }
+
+      return { is18Plus: false };
+    };
+
+    const deleteMediaEverywhere = async (mediaUrlOrKey) => {
+      const raw = String(mediaUrlOrKey || "").trim();
+      if (!raw) return;
+      const key = raw.split("/").pop()?.split("?")[0] || "";
+      if (!key) return;
+      if (bucket && typeof bucket.delete === "function") {
+        try {
+          await bucket.delete(key);
+        } catch {}
+      }
+      if (env.DB) {
+        await safeRun(
+          env.DB,
+          `DELETE FROM media_assets WHERE media_key = ?1 OR media_url LIKE ?2`,
+          [key, `%${key}`]
+        );
+      }
     };
 
     const createNotification = async ({ recipientKey, actor, type, message, targetId = "" }) => {
@@ -607,10 +975,10 @@ export default {
       return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
     }
 
-    // 3. Thông tin người dùng hiện tại
+    // 3. Thông tin người dùng hiện tại + trạng thái khóa
     if (url.pathname === "/api/auth/me") {
       const user = await getCurrentUser();
-      if (!user) return jsonOk({ authenticated: false, user: null });
+      if (!user) return jsonOk({ authenticated: false, user: null, lock: { locked: false } });
 
       const userKey = getUserKey(user);
       const fallbackName = user.email || user.name || "Thành viên";
@@ -648,10 +1016,11 @@ export default {
         }
       }
 
-      return jsonOk({ authenticated: true, user: mergedUser });
+      const lock = await checkAccountLock(env.DB, user);
+      return jsonOk({ authenticated: true, user: mergedUser, lock });
     }
 
-    // 4. Upload ảnh
+    // 4. Upload ảnh (kiểm tra khóa tài khoản & xóa ngay + khóa 5 tháng nếu 18+)
     const isUploadRoute =
       url.pathname === "/api/upload" ||
       url.pathname === "/api/media" ||
@@ -662,6 +1031,9 @@ export default {
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi tải ảnh.", 401);
 
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       try {
         const contentType = request.headers.get("Content-Type") || "";
         let bytes = null;
@@ -670,12 +1042,11 @@ export default {
         if (contentType.includes("multipart/form-data")) {
           const formData = await request.formData();
           let file = null;
-          for (const [, value] of formData.entries()) {
-            if (value && typeof value.arrayBuffer === "function") {
+          formData.forEach((value) => {
+            if (!file && value && typeof value.arrayBuffer === "function") {
               file = value;
-              break;
             }
-          }
+          });
           if (!file) return jsonErr("Không tìm thấy tệp ảnh tải lên.", 400);
           const maxBytes = bucket ? 8 * 1024 * 1024 : 1.5 * 1024 * 1024;
           if (file.size > maxBytes) {
@@ -702,6 +1073,17 @@ export default {
 
         if (!bytes || bytes.length === 0) {
           return jsonErr("Dữ liệu ảnh trống hoặc không hợp lệ.", 400);
+        }
+
+        const nsfwCheck = await inspectMedia18Plus({ mimeType, bytes });
+        if (nsfwCheck.is18Plus) {
+          const punished = await applyPunishment(
+            env.DB,
+            user,
+            "nsfw_media",
+            "Ảnh/video 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
+          );
+          return jsonErr(punished.message, 403, { punishment: punished });
         }
 
         const ext = mimeType.includes("png")
@@ -935,7 +1317,6 @@ export default {
       return enriched;
     };
 
-    // Tính danh sách bài viết liên quan dựa trên từ khóa, #hashtag hoặc tác giả
     const findRelatedPosts = (allPosts, queryText, excludePostId = "", authorEmail = "") => {
       const q = String(queryText || "").trim().toLowerCase();
       const tokens = q
@@ -952,7 +1333,7 @@ export default {
           const contentLower = String(p.content || "").toLowerCase();
           const authorLower = String(p.author_name || "").toLowerCase();
           const pEmailLower = String(p.author_email || "").toLowerCase();
-          const pTags = p.content.match(/#[\p{L}\p{N}_]+/gu) || [];
+          const pTags = String(p.content || "").match(/#[\p{L}\p{N}_]+/gu) || [];
 
           let score = 0;
           if (q && contentLower.includes(q)) score += 5;
@@ -979,6 +1360,9 @@ export default {
       const currentUser = await getCurrentUser();
       const followerKey = getUserKey(currentUser);
       if (!currentUser || !followerKey) return jsonErr("Bạn cần đăng nhập Google để theo dõi.", 401);
+
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
 
       const body = await request.json().catch(() => ({}));
       const targetKey = decodeURIComponent(
@@ -1020,7 +1404,7 @@ export default {
       return jsonOk({ ok: true, following, isFollowing: following });
     }
 
-    // 6. Trang cá nhân: phân biệt rõ hồ sơ của chính mình (chỉnh sửa + đăng xuất, không theo dõi/nhắn tin/chặn)
+    // 6. Trang cá nhân
     const userProfileMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/profile)?$/);
     const isProfileRoute =
       url.pathname === "/api/profile" ||
@@ -1196,6 +1580,9 @@ export default {
         return jsonErr("Bạn cần đăng nhập Google trước khi chỉnh sửa trang cá nhân.", 401);
       }
 
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       let body = {};
       try {
         body = await request.json();
@@ -1214,6 +1601,30 @@ export default {
       if (!nextName) return jsonErr("Tên hiển thị không được để trống.", 400);
       if (nextName.length > 80) return jsonErr("Tên hiển thị tối đa 80 ký tự.", 400);
       if (nextBio.length > 300) return jsonErr("Tiểu sử tối đa 300 ký tự.", 400);
+
+      if (nextPicture) {
+        const imgCheck = await inspectMedia18Plus({ mediaUrl: nextPicture });
+        if (imgCheck.is18Plus) {
+          const punished = await applyPunishment(
+            env.DB,
+            currentUser,
+            "nsfw_media",
+            "Ảnh đại diện 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
+          );
+          return jsonErr(punished.message, 403, { punishment: punished });
+        }
+      }
+
+      const textCheck = await inspectTextViolation(env.DB, currentUser, `${nextName} ${nextBio}`, "post");
+      if (textCheck.verdict === "profanity") {
+        const punished = await applyPunishment(
+          env.DB,
+          currentUser,
+          "profanity",
+          "Thông tin hồ sơ chứa từ ngữ thô tục đã bị chặn/xóa ngay lập tức. Tài khoản bị khóa 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
 
       const updatedAt = new Date().toISOString();
       if (env.DB) {
@@ -1279,7 +1690,7 @@ export default {
       );
     }
 
-    // 7. Lấy danh sách bài viết / bài đã lưu (chỉ lấy đúng bài đã lưu)
+    // 7. Lấy danh sách bài viết / bài đã lưu
     if (
       (url.pathname === "/api/posts" ||
         url.pathname === "/api/bookmarks" ||
@@ -1327,7 +1738,6 @@ export default {
       }
     }
 
-    // Bài viết liên quan theo postId
     const relatedPostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/related$/);
     if (relatedPostMatch && request.method === "GET") {
       const postId = decodeURIComponent(relatedPostMatch[1]);
@@ -1339,11 +1749,14 @@ export default {
       return jsonOk({ ok: true, post: target || null, relatedPosts: related, posts: related });
     }
 
-    // 8. Tạo bài viết mới (luôn kèm tên & ảnh đại diện của người đăng)
+    // 8. Tạo bài viết mới (áp dụng khóa tài khoản, chống spam, xóa ngay nếu 18+ hoặc thô tục)
     if (url.pathname === "/api/posts" && request.method === "POST") {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi đăng bài.", 401);
+
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
 
       let body = {};
       try {
@@ -1378,6 +1791,41 @@ export default {
       }
       if (content.length > 3000) {
         return jsonErr("Nội dung bài viết tối đa 3000 ký tự.", 400);
+      }
+
+      if (imageUrl) {
+        const mediaCheck = await inspectMedia18Plus({ mediaUrl: imageUrl });
+        if (mediaCheck.is18Plus) {
+          await deleteMediaEverywhere(imageUrl);
+          const punished = await applyPunishment(
+            env.DB,
+            user,
+            "nsfw_media",
+            "Ảnh/video 18+ trong bài viết đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
+          );
+          return jsonErr(punished.message, 403, { punishment: punished });
+        }
+      }
+
+      const textCheck = await inspectTextViolation(
+        env.DB,
+        user,
+        [content, pollQuestion, ...pollOptions].filter(Boolean).join(" | "),
+        "post"
+      );
+      if (textCheck.verdict === "profanity") {
+        if (imageUrl) await deleteMediaEverywhere(imageUrl);
+        const punished = await applyPunishment(
+          env.DB,
+          user,
+          "profanity",
+          "Bài viết chứa từ ngữ thô tục đã bị xóa/chặn ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
+      if (textCheck.verdict === "spam") {
+        const punished = await applyPunishment(env.DB, user, "spam");
+        return jsonErr(punished.message, 429, { punishment: punished });
       }
 
       let authorName = String(user.name || user.email || "Thành viên").trim();
@@ -1466,7 +1914,7 @@ export default {
       return jsonOk({ ok: true, post, relatedPosts }, 201);
     }
 
-    // 9. Xóa bài viết
+    // 9. Xóa bài viết + dọn ảnh
     const deletePostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
     const isDeletePostRoute =
       (deletePostMatch && request.method === "DELETE") ||
@@ -1477,6 +1925,9 @@ export default {
       if (!currentUser) return jsonErr("Bạn cần đăng nhập để xóa bài viết.", 401);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       const postId = decodeURIComponent(
         String(deletePostMatch?.[1] || body.postId || body.post_id || body.id || "").trim()
@@ -1486,12 +1937,16 @@ export default {
       await ensureSchema(env.DB);
       const postRow = await safeFirst(
         env.DB,
-        `SELECT id, author_email, author_name FROM posts WHERE id = ?1 LIMIT 1`,
+        `SELECT id, image_url, author_email, author_name FROM posts WHERE id = ?1 LIMIT 1`,
         [postId]
       );
       if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
       if (!canManageOwner(currentUser, postRow.author_email, postRow.author_name)) {
         return jsonErr("Bạn chỉ có thể xóa bài viết của chính mình.", 403);
+      }
+
+      if (postRow.image_url) {
+        await deleteMediaEverywhere(postRow.image_url);
       }
 
       await safeRun(env.DB, `DELETE FROM comments WHERE post_id = ?1`, [postId]);
@@ -1512,6 +1967,9 @@ export default {
       const userKey = getUserKey(user);
       if (!user || !userKey) return jsonErr("Bạn cần đăng nhập Google để bình chọn.", 401);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
 
       const body = await request.json().catch(() => ({}));
       const postId = decodeURIComponent(
@@ -1586,6 +2044,9 @@ export default {
       const user = await getCurrentUser();
       const userKey = getUserKey(user);
       if (!user || !userKey) return jsonErr("Bạn cần đăng nhập Google để thực hiện tương tác.", 401);
+
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
 
       const body = await request.json().catch(() => ({}));
       const postId = decodeURIComponent(
@@ -1675,7 +2136,7 @@ export default {
       });
     }
 
-    // 12. Lấy, đăng và xóa bình luận
+    // 12. Lấy, đăng (có kiểm duyệt tục/spam/khóa) và xóa bình luận
     const postCommentsMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/comments$/);
     const deleteCommentMatch = url.pathname.match(/^\/api\/comments\/([^/]+)$/);
     const isDeleteCommentRoute =
@@ -1686,6 +2147,9 @@ export default {
       const currentUser = await getCurrentUser();
       if (!currentUser) return jsonErr("Bạn cần đăng nhập để xóa bình luận.", 401);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
 
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       const commentId = decodeURIComponent(
@@ -1791,6 +2255,9 @@ export default {
       const userKey = getUserKey(user);
       if (!user) return jsonErr("Bạn cần đăng nhập Google trước khi bình luận.", 401);
 
+      const lock = await checkAccountLock(env.DB, user);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       const body = await request.json().catch(() => ({}));
       const postId = String(
         (postCommentsMatch ? decodeURIComponent(postCommentsMatch[1]) : "") ||
@@ -1802,6 +2269,21 @@ export default {
 
       if (!postId) return jsonErr("Thiếu mã bài viết cần bình luận.", 400);
       if (!content) return jsonErr("Nội dung bình luận không được để trống.", 400);
+
+      const textCheck = await inspectTextViolation(env.DB, user, content, "comment");
+      if (textCheck.verdict === "profanity") {
+        const punished = await applyPunishment(
+          env.DB,
+          user,
+          "profanity",
+          "Bình luận thô tục đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
+      if (textCheck.verdict === "spam") {
+        const punished = await applyPunishment(env.DB, user, "spam");
+        return jsonErr(punished.message, 429, { punishment: punished });
+      }
 
       let authorName = String(user.name || user.email || "Thành viên").trim();
       let authorPicture = String(user.picture || "").trim();
@@ -1880,7 +2362,7 @@ export default {
       );
     }
 
-    // 13. Hashtag xu hướng & Tìm kiếm (tìm cả tên, Gmail, @handle, bài viết + bài viết liên quan + nút nhắn 1-1)
+    // 13. Hashtag xu hướng & Tìm kiếm
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
       if (!env.DB) return jsonOk({ hashtags: [] });
       await ensureSchema(env.DB);
@@ -2021,7 +2503,7 @@ export default {
       });
     }
 
-    // 14. Danh sách thành viên cộng đồng (bao gồm cả chính mình để nhắn tin & tìm kiếm)
+    // 14. Danh sách thành viên cộng đồng
     if (
       (url.pathname === "/api/users/suggestions" || url.pathname === "/api/users") &&
       request.method === "GET"
@@ -2172,7 +2654,7 @@ export default {
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
-    // 16. Tin nhắn 1-1 & Nhóm chat (tạo nhóm + gửi tin nhắn nhóm)
+    // 16. Tin nhắn 1-1 & Nhóm chat (áp dụng khóa tài khoản, chống spam, xóa ngay & khóa 1 ngày nếu thô tục)
     if (
       (url.pathname === "/api/conversations" || url.pathname === "/api/messages") &&
       request.method === "GET"
@@ -2274,6 +2756,9 @@ export default {
       const myKey = getUserKey(currentUser);
       if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để nhắn tin.", 401);
 
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       const body = await request.json().catch(() => ({}));
       const recipientKey = String(body.recipient || body.to || body.peer || body.userId || "")
         .trim()
@@ -2282,6 +2767,21 @@ export default {
 
       if (!recipientKey) return jsonErr("Thiếu người nhận tin nhắn.", 400);
       if (!content) return jsonErr("Nội dung tin nhắn không được để trống.", 400);
+
+      const msgCheck = await inspectTextViolation(env.DB, currentUser, content, "direct_message");
+      if (msgCheck.verdict === "profanity") {
+        const punished = await applyPunishment(
+          env.DB,
+          currentUser,
+          "profanity",
+          "Tin nhắn thô tục đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
+      if (msgCheck.verdict === "spam") {
+        const punished = await applyPunishment(env.DB, currentUser, "spam");
+        return jsonErr(punished.message, 429, { punishment: punished });
+      }
 
       await ensureSchema(env.DB);
       const profMap = await loadProfileMap(env.DB);
@@ -2325,7 +2825,6 @@ export default {
       return jsonOk({ ok: true, message: msg }, 201);
     }
 
-    // Tạo nhóm nhắn tin & tin nhắn nhóm
     if (url.pathname === "/api/groups" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
@@ -2365,6 +2864,9 @@ export default {
       if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để tạo nhóm.", 401);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       const body = await request.json().catch(() => ({}));
       const groupName = String(body.name || body.groupName || body.title || "").trim();
       const rawMembers = Array.isArray(body.members)
@@ -2374,6 +2876,17 @@ export default {
             .map((s) => s.trim());
 
       if (!groupName) return jsonErr("Vui lòng nhập tên nhóm.", 400);
+
+      const nameCheck = await inspectTextViolation(env.DB, currentUser, groupName, "group_message");
+      if (nameCheck.verdict === "profanity") {
+        const punished = await applyPunishment(
+          env.DB,
+          currentUser,
+          "profanity",
+          "Tên nhóm chứa từ ngữ thô tục đã bị chặn/xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
 
       const memberSet = new Set(
         [myKey, ...rawMembers.map((m) => String(m || "").trim().toLowerCase()).filter(Boolean)]
@@ -2427,10 +2940,28 @@ export default {
       if (!currentUser || !myKey) return jsonErr("Bạn cần đăng nhập Google để gửi tin nhắn nhóm.", 401);
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
+      const lock = await checkAccountLock(env.DB, currentUser);
+      if (lock.locked) return jsonErr(lock.message, 403, { lock });
+
       const groupId = decodeURIComponent(groupMsgMatch[1]);
       const body = await request.json().catch(() => ({}));
       const content = String(body.content || body.text || body.message || "").trim();
       if (!content) return jsonErr("Nội dung tin nhắn không được để trống.", 400);
+
+      const msgCheck = await inspectTextViolation(env.DB, currentUser, content, "group_message");
+      if (msgCheck.verdict === "profanity") {
+        const punished = await applyPunishment(
+          env.DB,
+          currentUser,
+          "profanity",
+          "Tin nhắn nhóm thô tục đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
+        );
+        return jsonErr(punished.message, 403, { punishment: punished });
+      }
+      if (msgCheck.verdict === "spam") {
+        const punished = await applyPunishment(env.DB, currentUser, "spam");
+        return jsonErr(punished.message, 429, { punishment: punished });
+      }
 
       await ensureSchema(env.DB);
       const profMap = await loadProfileMap(env.DB);
