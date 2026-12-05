@@ -1,4 +1,3 @@
-javascript
 export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || typeof ctx?.waitUntil !== "function") return;
