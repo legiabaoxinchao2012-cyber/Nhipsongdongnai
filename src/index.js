@@ -1,3 +1,4 @@
+javascript
 export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || typeof ctx?.waitUntil !== "function") return;
@@ -198,8 +199,12 @@ export default {
     const buildOnboardingCookie = async (gpObj) =>
       buildCookieHeader("nsdn_onboarding", await signCookieValue(gpObj), 1800);
 
+    const buildLockedCookie = async (lockObj) =>
+      buildCookieHeader("nsdn_locked", await signCookieValue(lockObj), 7200);
+
     const clearSessionCookie = () => buildCookieHeader("nsdn_session", "", 0);
     const clearOnboardingCookie = () => buildCookieHeader("nsdn_onboarding", "", 0);
+    const clearLockedCookie = () => buildCookieHeader("nsdn_locked", "", 0);
 
     const makeHandle = (emailOrName) => {
       const raw = String(emailOrName || "thanh_vien").split("@")[0].trim().toLowerCase();
@@ -215,29 +220,22 @@ export default {
       return "u_" + arr.map((b) => b.toString(16).padStart(2, "0")).join("");
     };
 
-    // CHỈ 2 QTV CỐ ĐỊNH NÀY MỚI ĐƯỢC TẠO/XÓA MÃ GIỚI THIỆU
-    const STRICT_ADMIN_EMAILS = [
+    // 2 QTV MẸ CỐ ĐỊNH (Không thể xóa, toàn quyền thêm/xóa QTV con, tạo/xóa mã giới thiệu, nhận kháng cự)
+    const MOTHER_ADMIN_EMAILS = [
       "hoangthuyet0919818788@gmail.com",
       "legiabaoxinchao2012@gmail.com"
     ];
 
-    const getAllAdminEmails = () => {
-      const envAdmins = String(env.ADMIN_EMAILS || "")
+    const getEnvAdminEmails = () =>
+      String(env.ADMIN_EMAILS || "")
         .split(",")
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
-      return Array.from(new Set([...STRICT_ADMIN_EMAILS, ...envAdmins]));
-    };
 
-    const isAdminEmail = (email) => {
+    const isMotherAdminEmail = (email) => {
       if (!email) return false;
-      return getAllAdminEmails().includes(String(email).trim().toLowerCase());
-    };
-
-    const isStrictReferralCreator = (user) => {
-      if (!user) return false;
-      const email = String(user.email || user.userKey || "").trim().toLowerCase();
-      return STRICT_ADMIN_EMAILS.includes(email);
+      const e = String(email).trim().toLowerCase();
+      return MOTHER_ADMIN_EMAILS.includes(e) || getEnvAdminEmails().includes(e);
     };
 
     const formatAccountTierLabel = (tier) => {
@@ -251,9 +249,15 @@ export default {
         .trim()
         .toLowerCase();
 
+    const extractPostIdFromQuery = (rawQ) => {
+      const s = String(rawQ || "").trim();
+      const m = s.match(/(?:#\/post\/|\/post\/)([a-zA-Z0-9-]+)/i);
+      return m ? m[1] : "";
+    };
+
     // ==================== 2. D1 SAFE HELPERS & SCHEMA ====================
-    const colCache = globalThis.__nsdnColCacheV9 || (globalThis.__nsdnColCacheV9 = new Map());
-    const globalCache = globalThis.__nsdnSchemaReadyV9 || (globalThis.__nsdnSchemaReadyV9 = new Set());
+    const colCache = globalThis.__nsdnColCacheV10 || (globalThis.__nsdnColCacheV10 = new Map());
+    const globalCache = globalThis.__nsdnSchemaReadyV10 || (globalThis.__nsdnSchemaReadyV10 = new Set());
 
     const getTableColumns = async (db, tableName) => {
       if (!db || !tableName) return new Set();
@@ -326,7 +330,7 @@ export default {
     };
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v9")) return;
+      if (!db || globalCache.has("v10")) return;
 
       const createStatements = [
         `CREATE TABLE IF NOT EXISTS user_profiles (
@@ -355,12 +359,43 @@ export default {
           created_at TEXT NOT NULL DEFAULT '',
           updated_at TEXT NOT NULL DEFAULT ''
         )`,
+        `CREATE TABLE IF NOT EXISTS sub_admins (
+          email TEXT PRIMARY KEY,
+          added_by TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          created_ts INTEGER NOT NULL DEFAULT 0
+        )`,
         `CREATE TABLE IF NOT EXISTS referral_codes (
           code TEXT PRIMARY KEY,
           referrer_name TEXT NOT NULL DEFAULT '',
           privilege_text TEXT NOT NULL DEFAULT '',
           account_tier TEXT NOT NULL DEFAULT 'normal',
           created_by TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          created_ts INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS appeals (
+          id TEXT PRIMARY KEY,
+          user_key TEXT NOT NULL DEFAULT '',
+          user_id TEXT NOT NULL DEFAULT '',
+          user_name TEXT NOT NULL DEFAULT '',
+          user_username TEXT NOT NULL DEFAULT '',
+          user_avatar TEXT NOT NULL DEFAULT '',
+          assigned_admin_key TEXT NOT NULL DEFAULT '',
+          assigned_admin_name TEXT NOT NULL DEFAULT '',
+          lock_reason TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open',
+          created_at TEXT NOT NULL DEFAULT '',
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS appeal_messages (
+          id TEXT PRIMARY KEY,
+          appeal_id TEXT NOT NULL DEFAULT '',
+          sender_key TEXT NOT NULL DEFAULT '',
+          sender_role TEXT NOT NULL DEFAULT 'user',
+          sender_name TEXT NOT NULL DEFAULT '',
+          sender_avatar TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT '',
           created_ts INTEGER NOT NULL DEFAULT 0
         )`,
@@ -547,18 +582,42 @@ export default {
       await ensureColumn(db, "reports", "created_at", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "reports", "created_ts", "INTEGER NOT NULL DEFAULT 0");
 
-      globalCache.add("v9");
+      globalCache.add("v10");
     };
 
-    // ==================== 3. USER & PROFILE HYDRATION ====================
-    const formatPublicAuthor = (row, fallback = {}) => {
-      const email = String(row?.email || fallback.email || "").trim();
+    // ==================== 3. SUB-ADMINS & USER HYDRATION ====================
+    const getSubAdminEmailsSet = async (db) => {
+      const set = new Set();
+      if (!db) return set;
+      await ensureSchema(db);
+      const rows = await safeAll(db, `SELECT LOWER(email) AS email FROM sub_admins`);
+      for (const r of rows) if (r.email) set.add(String(r.email).trim().toLowerCase());
+      return set;
+    };
+
+    const getAllAdminEmails = async (db) => {
+      const subSet = await getSubAdminEmailsSet(db);
+      return Array.from(new Set([...MOTHER_ADMIN_EMAILS, ...getEnvAdminEmails(), ...subSet]));
+    };
+
+    const isAnyAdminEmail = (email, subAdminSet = new Set()) => {
+      if (!email) return false;
+      const e = String(email).trim().toLowerCase();
+      return isMotherAdminEmail(e) || subAdminSet.has(e);
+    };
+
+    const formatPublicAuthor = (row, fallback = {}, subAdminSet = new Set()) => {
+      const email = String(row?.email || fallback.email || "").trim().toLowerCase();
       const userKey = String(row?.user_key || email || fallback.userKey || "").trim().toLowerCase();
       const username = String(row?.username || makeHandle(email || row?.name || fallback.name)).trim();
       const displayName = String(row?.name || fallback.name || email || username || "Thành viên").trim();
       const avatar = String(row?.picture || fallback.picture || "").trim();
-      const isAdm = isAdminEmail(email || userKey) || row?.role === "admin";
+
+      const mother = isMotherAdminEmail(email || userKey);
+      const sub = !mother && subAdminSet.has(email || userKey);
+      const isAdm = mother || sub || row?.role === "admin";
       const tier = String(row?.account_tier || "").trim();
+
       return {
         id: String(row?.id || fallback.id || username || "member"),
         userKey,
@@ -569,8 +628,10 @@ export default {
         name: displayName,
         avatar,
         picture: avatar,
-        badge: isAdm ? "Quản trị viên" : String(row?.badge || "Thành viên"),
-        role: isAdm ? "admin" : String(row?.role || "member"),
+        badge: mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : isAdm ? "Quản trị viên" : String(row?.badge || "Thành viên"),
+        role: isAdm ? "admin" : "member",
+        isMotherAdmin: mother,
+        isSubAdmin: sub,
         bio: String(row?.bio || ""),
         cover: String(row?.cover || "from-brand-500 to-sunset-500"),
         pinnedPostId: String(row?.pinned_post_id || "") || null,
@@ -579,7 +640,9 @@ export default {
         accountTier: tier,
         accountTierLabel: formatAccountTierLabel(tier),
         privilegeText: String(row?.privilege_text || "").trim(),
-        canManageReferrals: STRICT_ADMIN_EMAILS.includes((email || userKey).toLowerCase())
+        canManageReferrals: mother,
+        canManageSubAdmins: mother,
+        canHandleAppeals: mother
       };
     };
 
@@ -587,7 +650,8 @@ export default {
       const byKey = new Map();
       const byId = new Map();
       const byUsername = new Map();
-      if (!db) return { byKey, byId, byUsername, list: [] };
+      const subAdminSet = await getSubAdminEmailsSet(db);
+      if (!db) return { byKey, byId, byUsername, list: [], subAdminSet };
       await ensureSchema(db);
 
       const rows = await safeAll(db, `SELECT * FROM user_profiles`);
@@ -598,7 +662,7 @@ export default {
         if (r.id) byId.set(String(r.id).trim().toLowerCase(), r);
         if (r.username) byUsername.set(String(r.username).trim().toLowerCase(), r);
       }
-      return { byKey, byId, byUsername, list: rows };
+      return { byKey, byId, byUsername, list: rows, subAdminSet };
     };
 
     const resolveProfileByAny = async (db, identifier) => {
@@ -614,95 +678,27 @@ export default {
       );
     };
 
-    const getCurrentUser = async () => {
-      const parsed = await readSignedCookie("nsdn_session");
-      if (!parsed || (!parsed.email && !parsed.userKey && !parsed.id)) return null;
-
-      const email = String(parsed.email || "").trim();
-      const userKey = String(parsed.userKey || email || parsed.id || "").trim().toLowerCase();
-
-      if (env.DB && userKey) {
-        await ensureSchema(env.DB);
-        const row = await safeFirst(
-          env.DB,
-          `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
-          [userKey]
-        );
-        if (row) {
-          if (Number(row.permanently_banned || 0) === 1) return null;
-          if (!row.id) {
-            const stableId = await makeStableUserId(userKey);
-            await safeRun(env.DB, `UPDATE user_profiles SET id = ?1 WHERE LOWER(user_key) = ?2`, [stableId, userKey]);
-            row.id = stableId;
-          }
-          if (!row.username) {
-            const handle = makeHandle(email || row.name);
-            await safeRun(env.DB, `UPDATE user_profiles SET username = ?1 WHERE LOWER(user_key) = ?2`, [handle, userKey]);
-            row.username = handle;
-          }
-          const hydrated = formatPublicAuthor(row);
-          return { ...hydrated, isAdmin: hydrated.role === "admin" };
-        }
-      }
-
-      const username = String(parsed.username || makeHandle(email || parsed.name)).trim();
-      const displayName = String(parsed.displayName || parsed.name || email || "Thành viên").trim();
-      const avatar = String(parsed.avatar || parsed.picture || "").trim();
-      const isAdm = isAdminEmail(email || userKey);
-
-      return {
-        id: String(parsed.id || (await makeStableUserId(userKey))),
-        userKey,
-        email,
-        username,
-        handle: username,
-        displayName,
-        name: displayName,
-        avatar,
-        picture: avatar,
-        badge: isAdm ? "Quản trị viên" : "Thành viên",
-        role: isAdm ? "admin" : "member",
-        bio: String(parsed.bio || ""),
-        cover: "from-brand-500 to-sunset-500",
-        pinnedPostId: null,
-        referralCode: String(parsed.referralCode || ""),
-        referrerName: String(parsed.referrerName || ""),
-        accountTier: String(parsed.accountTier || ""),
-        accountTierLabel: formatAccountTierLabel(parsed.accountTier || ""),
-        privilegeText: String(parsed.privilegeText || ""),
-        canManageReferrals: STRICT_ADMIN_EMAILS.includes((email || userKey).toLowerCase()),
-        isAdmin: isAdm
-      };
-    };
-
-    const touchPresence = async (user) => {
-      if (!env.DB || !user?.userKey) return;
-      await safeRun(env.DB, `UPDATE user_profiles SET last_seen_at = ?1 WHERE LOWER(user_key) = ?2`, [
-        Date.now(),
-        user.userKey
-      ]);
-    };
-
-    // ==================== 4. MODERATION & ACCOUNT LOCK ====================
+    // ==================== 4. LOCK & MODERATION HELPERS ====================
     const toTs = (isoOrMs) => {
       if (typeof isoOrMs === "number" && Number.isFinite(isoOrMs) && isoOrMs > 0) return isoOrMs;
       const ms = Date.parse(String(isoOrMs || ""));
       return Number.isFinite(ms) && ms > 0 ? ms : Date.now();
     };
 
-    const addMinutesIso = (d, m) => new Date(d.getTime() + m * 60000).toISOString();
-    const addDaysIso = (d, days) => new Date(d.getTime() + days * 86400000).toISOString();
-    const addMonthsIso = (d, months) => {
-      const copy = new Date(d.getTime());
-      copy.setMonth(copy.getMonth() + months);
-      return copy.toISOString();
+    const formatRemainDuration = (msDiff) => {
+      if (msDiff <= 0) return "0 phút";
+      const totalMin = Math.max(1, Math.ceil(msDiff / 60000));
+      if (totalMin < 60) return `${totalMin} phút`;
+      const hours = Math.floor(totalMin / 60);
+      const mins = totalMin % 60;
+      if (hours < 24) return mins > 0 ? `${hours} giờ ${mins} phút` : `${hours} giờ`;
+      const days = Math.floor(hours / 24);
+      const remHours = hours % 24;
+      return remHours > 0 ? `${days} ngày ${remHours} giờ` : `${days} ngày`;
     };
 
-    const normalizeText = (str = "") =>
-      String(str || "").trim().toLowerCase().replace(/\s+/g, " ");
-
-    const checkAccountLock = async (db, user) => {
-      const uKey = getUserKey(user);
+    const checkAccountLock = async (db, userOrKey) => {
+      const uKey = typeof userOrKey === "string" ? userOrKey.trim().toLowerCase() : getUserKey(userOrKey);
       if (!db || !uKey) return { locked: false };
       await ensureSchema(db);
 
@@ -717,31 +713,129 @@ export default {
       if (!row) return { locked: false };
 
       if (Number(row.permanently_banned || 0) === 1) {
+        const reason = row.ban_reason || "Vi phạm tiêu chuẩn cộng đồng.";
         return {
           locked: true,
           permanentBan: true,
-          message: row.ban_reason || "Tài khoản đã bị khóa vĩnh viễn do vi phạm tiêu chuẩn cộng đồng."
+          until: null,
+          untilFormatted: "Vĩnh viễn",
+          durationText: "Vĩnh viễn",
+          reason,
+          message: `Tài khoản đã bị khóa vĩnh viễn. Lý do: ${reason}`
         };
       }
 
       if (row.suspended_until) {
         const untilMs = Date.parse(row.suspended_until);
         if (Number.isFinite(untilMs) && untilMs > Date.now()) {
-          const remainMin = Math.max(1, Math.ceil((untilMs - Date.now()) / 60000));
+          const remainText = formatRemainDuration(untilMs - Date.now());
+          const untilFormatted = new Date(untilMs).toLocaleString("vi-VN");
+          const reason = row.ban_reason || "Vi phạm quy định cộng đồng.";
           return {
             locked: true,
             permanentBan: false,
             until: row.suspended_until,
-            message:
-              row.ban_reason ||
-              `Tài khoản đang bị tạm khóa thao tác (còn khoảng ${remainMin} phút, đến ${new Date(
-                untilMs
-              ).toLocaleString("vi-VN")}).`
+            untilFormatted,
+            durationText: remainText,
+            reason,
+            message: `Tài khoản đang bị khóa ${remainText} (đến ${untilFormatted}). Lý do: ${reason}`
           };
         }
       }
+
       return { locked: false };
     };
+
+    const getCurrentUser = async ({ allowLocked = false } = {}) => {
+      const parsed = await readSignedCookie("nsdn_session");
+      if (!parsed || (!parsed.email && !parsed.userKey && !parsed.id)) return null;
+
+      const email = String(parsed.email || "").trim().toLowerCase();
+      const userKey = String(parsed.userKey || email || parsed.id || "").trim().toLowerCase();
+
+      if (env.DB && userKey) {
+        await ensureSchema(env.DB);
+        const subAdminSet = await getSubAdminEmailsSet(env.DB);
+        const row = await safeFirst(
+          env.DB,
+          `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+          [userKey]
+        );
+        if (row) {
+          if (!allowLocked) {
+            const lock = await checkAccountLock(env.DB, userKey);
+            if (lock.locked) return null;
+          }
+          if (!row.id) {
+            const stableId = await makeStableUserId(userKey);
+            await safeRun(env.DB, `UPDATE user_profiles SET id = ?1 WHERE LOWER(user_key) = ?2`, [stableId, userKey]);
+            row.id = stableId;
+          }
+          if (!row.username) {
+            const handle = makeHandle(email || row.name);
+            await safeRun(env.DB, `UPDATE user_profiles SET username = ?1 WHERE LOWER(user_key) = ?2`, [handle, userKey]);
+            row.username = handle;
+          }
+          const hydrated = formatPublicAuthor(row, {}, subAdminSet);
+          return { ...hydrated, isAdmin: hydrated.role === "admin" };
+        }
+      }
+
+      const subAdminSet = await getSubAdminEmailsSet(env.DB);
+      const username = String(parsed.username || makeHandle(email || parsed.name)).trim();
+      const displayName = String(parsed.displayName || parsed.name || email || "Thành viên").trim();
+      const avatar = String(parsed.avatar || parsed.picture || "").trim();
+      const mother = isMotherAdminEmail(email || userKey);
+      const sub = !mother && subAdminSet.has(email || userKey);
+      const isAdm = mother || sub;
+
+      return {
+        id: String(parsed.id || (await makeStableUserId(userKey))),
+        userKey,
+        email,
+        username,
+        handle: username,
+        displayName,
+        name: displayName,
+        avatar,
+        picture: avatar,
+        badge: mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : "Thành viên",
+        role: isAdm ? "admin" : "member",
+        isMotherAdmin: mother,
+        isSubAdmin: sub,
+        bio: String(parsed.bio || ""),
+        cover: "from-brand-500 to-sunset-500",
+        pinnedPostId: null,
+        referralCode: String(parsed.referralCode || ""),
+        referrerName: String(parsed.referrerName || ""),
+        accountTier: String(parsed.accountTier || ""),
+        accountTierLabel: formatAccountTierLabel(parsed.accountTier || ""),
+        privilegeText: String(parsed.privilegeText || ""),
+        canManageReferrals: mother,
+        canManageSubAdmins: mother,
+        canHandleAppeals: mother,
+        isAdmin: isAdm
+      };
+    };
+
+    const touchPresence = async (user) => {
+      if (!env.DB || !user?.userKey) return;
+      await safeRun(env.DB, `UPDATE user_profiles SET last_seen_at = ?1 WHERE LOWER(user_key) = ?2`, [
+        Date.now(),
+        user.userKey
+      ]);
+    };
+
+    const addMinutesIso = (d, m) => new Date(d.getTime() + m * 60000).toISOString();
+    const addDaysIso = (d, days) => new Date(d.getTime() + days * 86400000).toISOString();
+    const addMonthsIso = (d, months) => {
+      const copy = new Date(d.getTime());
+      copy.setMonth(copy.getMonth() + months);
+      return copy.toISOString();
+    };
+
+    const normalizeText = (str = "") =>
+      String(str || "").trim().toLowerCase().replace(/\s+/g, " ");
 
     const applyPunishment = async (db, user, violationType, customReason = "") => {
       const uKey = getUserKey(user);
@@ -764,7 +858,7 @@ export default {
         if (totalMinutes > 180 || stepMinutes > 180) {
           const msg =
             customReason ||
-            `Tài khoản bị khóa vĩnh viễn do spam vượt quá 180 phút (tổng mức vi phạm: ${totalMinutes} phút).`;
+            `Spam vượt quá 180 phút (tổng mức vi phạm: ${totalMinutes} phút).`;
           await safeRun(
             db,
             `UPDATE user_profiles
@@ -772,13 +866,11 @@ export default {
              WHERE LOWER(user_key) = ?5`,
             [nextStrikes, totalMinutes, msg, ts, uKey]
           );
-          return { punished: true, permanentBan: true, message: msg };
+          return { punished: true, permanentBan: true, message: `Tài khoản bị khóa vĩnh viễn: ${msg}` };
         }
 
         const untilIso = addMinutesIso(now, stepMinutes);
-        const msg =
-          customReason ||
-          `Phát hiện spam: tạm khóa thao tác ${stepMinutes} phút (tích lũy ${totalMinutes}/180 phút).`;
+        const msg = customReason || `Phát hiện spam (${totalMinutes}/180 phút).`;
         await safeRun(
           db,
           `UPDATE user_profiles
@@ -786,33 +878,34 @@ export default {
            WHERE LOWER(user_key) = ?6`,
           [nextStrikes, totalMinutes, untilIso, msg, ts, uKey]
         );
-        return { punished: true, permanentBan: false, until: untilIso, message: msg };
+        return {
+          punished: true,
+          permanentBan: false,
+          until: untilIso,
+          message: `Tạm khóa ${stepMinutes} phút: ${msg}`
+        };
       }
 
       if (violationType === "profanity") {
         const untilIso = addDaysIso(now, 1);
-        const msg =
-          customReason ||
-          "Nội dung chứa từ ngữ thô tục đã bị chặn/xóa ngay lập tức. Tài khoản bị khóa 1 ngày.";
+        const msg = customReason || "Sử dụng ngôn từ thô tục.";
         await safeRun(
           db,
           `UPDATE user_profiles SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3 WHERE LOWER(user_key) = ?4`,
           [untilIso, msg, ts, uKey]
         );
-        return { punished: true, until: untilIso, message: msg };
+        return { punished: true, until: untilIso, message: `Nội dung đã bị chặn và tài khoản bị khóa 1 ngày: ${msg}` };
       }
 
       if (violationType === "nsfw_media") {
         const untilIso = addMonthsIso(now, 5);
-        const msg =
-          customReason ||
-          "Ảnh/video 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng.";
+        const msg = customReason || "Đăng tải hình ảnh/video 18+.";
         await safeRun(
           db,
           `UPDATE user_profiles SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3 WHERE LOWER(user_key) = ?4`,
           [untilIso, msg, ts, uKey]
         );
-        return { punished: true, until: untilIso, message: msg };
+        return { punished: true, until: untilIso, message: `Ảnh/video 18+ đã bị xóa và tài khoản bị khóa 5 tháng: ${msg}` };
       }
 
       return { punished: false };
@@ -1019,10 +1112,16 @@ export default {
       const profiles = await loadAllProfiles(env.DB);
       const { followingKeys, blockedKeys, blockedByKeys } = await getFollowAndBlockSets(env.DB, myKey);
 
-      const rawPosts = await safeAll(
-        env.DB,
-        `SELECT * FROM posts WHERE COALESCE(status, 'approved') != 'hidden' ORDER BY rowid DESC LIMIT 300`
-      );
+      const rawPosts = opts.postId
+        ? await safeAll(
+            env.DB,
+            `SELECT * FROM posts WHERE id = ?1 AND COALESCE(status, 'approved') = 'approved' LIMIT 1`,
+            [opts.postId]
+          )
+        : await safeAll(
+            env.DB,
+            `SELECT * FROM posts WHERE COALESCE(status, 'approved') = 'approved' ORDER BY rowid DESC LIMIT 300`
+          );
 
       const commentCounts = await safeAll(env.DB, `SELECT post_id, COUNT(*) AS total FROM comments GROUP BY post_id`);
       const commentCountMap = new Map(commentCounts.map((r) => [String(r.post_id), Number(r.total) || 0]));
@@ -1073,9 +1172,13 @@ export default {
         });
       }
 
+      const pastedPostId = opts.q ? extractPostIdFromQuery(opts.q) : "";
       const enriched = [];
+
       for (const p of rawPosts) {
         const pid = String(p.id);
+        if (pastedPostId && pid !== pastedPostId) continue;
+
         const aKey = String(p.author_key || p.author_email || "").trim().toLowerCase();
         const prof =
           profiles.byKey.get(aKey) ||
@@ -1088,13 +1191,17 @@ export default {
         const visibility = String(p.visibility || "public");
         if (visibility === "followers" && aKey !== myKey && !followingKeys.has(aKey)) continue;
 
-        const author = formatPublicAuthor(prof, {
-          id: p.author_id || aKey,
-          userKey: aKey,
-          email: p.author_email,
-          name: p.author_name,
-          picture: p.author_picture
-        });
+        const author = formatPublicAuthor(
+          prof,
+          {
+            id: p.author_id || aKey,
+            userKey: aKey,
+            email: p.author_email,
+            name: p.author_name,
+            picture: p.author_picture
+          },
+          profiles.subAdminSet
+        );
 
         let images = [];
         try {
@@ -1153,9 +1260,10 @@ export default {
           if (!postObj.content.toLowerCase().includes(normalizedTag)) continue;
         }
 
-        if (opts.q) {
+        if (opts.q && !pastedPostId) {
           const qLower = String(opts.q).trim().toLowerCase();
           const hit =
+            postObj.id.toLowerCase() === qLower ||
             postObj.content.toLowerCase().includes(qLower) ||
             author.displayName.toLowerCase().includes(qLower) ||
             author.username.toLowerCase().includes(qLower);
@@ -1169,11 +1277,84 @@ export default {
     };
 
     const requireAuthAndUnlocked = async () => {
-      const user = await getCurrentUser();
+      const user = await getCurrentUser({ allowLocked: true });
       if (!user) return { errorRes: jsonErr("Bạn cần đăng nhập Google để thực hiện thao tác này.", 401) };
       const lock = await checkAccountLock(env.DB, user);
       if (lock.locked) return { errorRes: jsonErr(lock.message, 403, { lock }) };
       return { user };
+    };
+
+    const lockUserAccount = async (db, targetProf, { lockType = "permanent", durationMinutes = 0, reason = "" }) => {
+      const targetKey = String(targetProf.user_key).toLowerCase();
+      const targetId = String(targetProf.id || "");
+      const cleanReason = String(reason || "").trim() || "Vi phạm tiêu chuẩn cộng đồng.";
+      const now = new Date();
+      const nowIso = now.toISOString();
+
+      if (lockType === "timed") {
+        const mins = Math.max(1, Math.min(525600, Number(durationMinutes) || 60));
+        const untilIso = addMinutesIso(now, mins);
+        await safeRun(
+          db,
+          `UPDATE user_profiles
+           SET permanently_banned = 0, suspended_until = ?1, ban_reason = ?2, updated_at = ?3
+           WHERE LOWER(user_key) = ?4 OR LOWER(email) = ?4 OR LOWER(id) = ?5`,
+          [untilIso, cleanReason, nowIso, targetKey, targetId.toLowerCase()]
+        );
+        return {
+          lockType: "timed",
+          until: untilIso,
+          durationText: formatRemainDuration(mins * 60000),
+          reason: cleanReason
+        };
+      }
+
+      await safeRun(
+        db,
+        `UPDATE user_profiles
+         SET permanently_banned = 1, suspended_until = '', ban_reason = ?1, updated_at = ?2
+         WHERE LOWER(user_key) = ?3 OR LOWER(email) = ?3 OR LOWER(id) = ?4`,
+        [cleanReason, nowIso, targetKey, targetId.toLowerCase()]
+      );
+      await safeRun(
+        db,
+        `UPDATE posts SET status = 'ban_hidden'
+         WHERE COALESCE(status, 'approved') = 'approved'
+           AND (LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2)`,
+        [targetKey, targetId]
+      );
+      return {
+        lockType: "permanent",
+        until: null,
+        durationText: "Vĩnh viễn",
+        reason: cleanReason
+      };
+    };
+
+    const unlockUserAccount = async (db, targetProf) => {
+      const targetKey = String(targetProf.user_key).toLowerCase();
+      const targetId = String(targetProf.id || "");
+      const nowIso = new Date().toISOString();
+
+      await safeRun(
+        db,
+        `UPDATE user_profiles
+         SET permanently_banned = 0, suspended_until = '', ban_reason = '', spam_strikes = 0, spam_penalty_minutes = 0, updated_at = ?1
+         WHERE LOWER(user_key) = ?2 OR LOWER(email) = ?2 OR LOWER(id) = ?3`,
+        [nowIso, targetKey, targetId.toLowerCase()]
+      );
+      await safeRun(
+        db,
+        `UPDATE posts SET status = 'approved'
+         WHERE status = 'ban_hidden'
+           AND (LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2)`,
+        [targetKey, targetId]
+      );
+      await safeRun(
+        db,
+        `UPDATE appeals SET status = 'resolved', updated_at = ?1 WHERE LOWER(user_key) = ?2 AND status = 'open'`,
+        [Date.now(), targetKey]
+      );
     };
 
     // ==================== 6. AUTHENTICATION, REFERRAL LOOKUP & ONBOARDING ====================
@@ -1233,26 +1414,41 @@ export default {
 
         if (env.DB) {
           await ensureSchema(env.DB);
+          const subAdminSet = await getSubAdminEmailsSet(env.DB);
           const existing = await safeFirst(
             env.DB,
             `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
             [userKey]
           );
 
-          if (existing && Number(existing.permanently_banned || 0) === 1) {
-            return withCors(Response.redirect(`${url.origin}/?auth_error=banned`, 302));
-          }
+          if (existing) {
+            const lock = await checkAccountLock(env.DB, userKey);
+            if (lock.locked) {
+              const lockedCookie = await buildLockedCookie({
+                userKey,
+                email,
+                id: existing.id || (await makeStableUserId(userKey)),
+                exp: Date.now() + 7200000
+              });
+              const h = new Headers({ Location: `${url.origin}/?auth_error=locked` });
+              h.append("Set-Cookie", lockedCookie);
+              h.append("Set-Cookie", clearSessionCookie());
+              h.append("Set-Cookie", clearOnboardingCookie());
+              return withCors(new Response(null, { status: 302, headers: h }));
+            }
 
-          if (existing && Number(existing.onboarding_completed || 0) === 1 && existing.username) {
-            const hydrated = formatPublicAuthor(existing);
-            const sessionCookie = await buildSessionCookie({
-              ...hydrated,
-              exp: Date.now() + 7 * 86400000
-            });
-            const h = new Headers({ Location: `${url.origin}/#/feed` });
-            h.append("Set-Cookie", sessionCookie);
-            h.append("Set-Cookie", clearOnboardingCookie());
-            return withCors(new Response(null, { status: 302, headers: h }));
+            if (Number(existing.onboarding_completed || 0) === 1 && existing.username) {
+              const hydrated = formatPublicAuthor(existing, {}, subAdminSet);
+              const sessionCookie = await buildSessionCookie({
+                ...hydrated,
+                exp: Date.now() + 7 * 86400000
+              });
+              const h = new Headers({ Location: `${url.origin}/#/feed` });
+              h.append("Set-Cookie", sessionCookie);
+              h.append("Set-Cookie", clearOnboardingCookie());
+              h.append("Set-Cookie", clearLockedCookie());
+              return withCors(new Response(null, { status: 302, headers: h }));
+            }
           }
         }
 
@@ -1266,6 +1462,7 @@ export default {
         const h = new Headers({ Location: `${url.origin}/` });
         h.append("Set-Cookie", onboardingCookie);
         h.append("Set-Cookie", clearSessionCookie());
+        h.append("Set-Cookie", clearLockedCookie());
         return withCors(new Response(null, { status: 302, headers: h }));
       } catch {
         return withCors(Response.redirect(`${url.origin}/?auth_error=oauth_failed`, 302));
@@ -1279,17 +1476,95 @@ export default {
       return withCors(
         new Response(JSON.stringify({ ok: true, authenticated: false, loggedOut: true, user: null }), {
           status: 200,
-          headers: appendCookiesHeader([clearSessionCookie(), clearOnboardingCookie()])
+          headers: appendCookiesHeader([clearSessionCookie(), clearOnboardingCookie(), clearLockedCookie()])
         })
       );
     }
 
     if (url.pathname === "/api/auth/me" && request.method === "GET") {
-      const user = await getCurrentUser();
-      if (user) {
-        await touchPresence(user);
-        const lock = await checkAccountLock(env.DB, user);
-        return jsonOk({ authenticated: true, user, lock });
+      // Check active session (including if user just got locked while browsing)
+      const sessionUser = await getCurrentUser({ allowLocked: true });
+      if (sessionUser) {
+        const lock = await checkAccountLock(env.DB, sessionUser);
+        if (lock.locked) {
+          const lockedCookie = await buildLockedCookie({
+            userKey: sessionUser.userKey,
+            email: sessionUser.email,
+            id: sessionUser.id,
+            exp: Date.now() + 7200000
+          });
+          return withCors(
+            new Response(
+              JSON.stringify({
+                authenticated: false,
+                lockRequired: true,
+                lockInfo: {
+                  ...lock,
+                  user: {
+                    id: sessionUser.id,
+                    username: sessionUser.username,
+                    displayName: sessionUser.displayName,
+                    email: sessionUser.email,
+                    avatar: sessionUser.avatar
+                  }
+                }
+              }),
+              {
+                status: 200,
+                headers: appendCookiesHeader([lockedCookie, clearSessionCookie()])
+              }
+            )
+          );
+        }
+
+        await touchPresence(sessionUser);
+        return jsonOk({ authenticated: true, user: sessionUser, lock: { locked: false } });
+      }
+
+      // Check locked cookie (user on lock/appeal screen)
+      const lockedCookieData = await readSignedCookie("nsdn_locked");
+      if (lockedCookieData?.userKey && env.DB) {
+        await ensureSchema(env.DB);
+        const subAdminSet = await getSubAdminEmailsSet(env.DB);
+        const row = await safeFirst(
+          env.DB,
+          `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+          [String(lockedCookieData.userKey).toLowerCase()]
+        );
+        if (row) {
+          const lock = await checkAccountLock(env.DB, row.user_key);
+          const hydrated = formatPublicAuthor(row, {}, subAdminSet);
+          if (lock.locked) {
+            return jsonOk({
+              authenticated: false,
+              lockRequired: true,
+              lockInfo: {
+                ...lock,
+                user: {
+                  id: hydrated.id,
+                  username: hydrated.username,
+                  displayName: hydrated.displayName,
+                  email: hydrated.email,
+                  avatar: hydrated.avatar
+                }
+              }
+            });
+          }
+
+          // Admin unlocked them! Automatically restore session if onboarding was completed
+          if (Number(row.onboarding_completed || 0) === 1 && row.username) {
+            const sessionCookie = await buildSessionCookie({
+              ...hydrated,
+              exp: Date.now() + 7 * 86400000
+            });
+            return withCors(
+              new Response(JSON.stringify({ authenticated: true, user: { ...hydrated, isAdmin: hydrated.role === "admin" } }), {
+                status: 200,
+                headers: appendCookiesHeader([sessionCookie, clearLockedCookie()])
+              })
+            );
+          }
+        }
       }
 
       const pendingOnboarding = await readSignedCookie("nsdn_onboarding");
@@ -1308,11 +1583,9 @@ export default {
       return jsonOk({ authenticated: false, user: null });
     }
 
-    // Lookup referral code during registration
     if (url.pathname === "/api/referrals/lookup" && request.method === "GET") {
       const code = String(url.searchParams.get("code") || "").trim().toUpperCase();
-      if (!code) return jsonOk({ ok: true, found: false });
-      if (!env.DB) return jsonOk({ ok: true, found: false });
+      if (!code || !env.DB) return jsonOk({ ok: true, found: false });
 
       await ensureSchema(env.DB);
       const row = await safeFirst(
@@ -1398,9 +1671,12 @@ export default {
 
       const userKey = String(pending.email).trim().toLowerCase();
       const stableId = await makeStableUserId(userKey);
-      const isAdm = isAdminEmail(userKey);
+      const subAdminSet = await getSubAdminEmailsSet(env.DB);
+      const mother = isMotherAdminEmail(userKey);
+      const sub = !mother && subAdminSet.has(userKey);
+      const isAdm = mother || sub;
       const role = isAdm ? "admin" : "member";
-      const badge = isAdm ? "Quản trị viên" : "Thành viên";
+      const badge = mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : "Thành viên";
       const nowIso = new Date().toISOString();
 
       let refCode = "";
@@ -1486,6 +1762,8 @@ export default {
         picture: avatar,
         badge,
         role,
+        isMotherAdmin: mother,
+        isSubAdmin: sub,
         bio: "",
         cover: "from-brand-500 to-sunset-500",
         pinnedPostId: null,
@@ -1494,7 +1772,9 @@ export default {
         accountTier: refTier,
         accountTierLabel: formatAccountTierLabel(refTier),
         privilegeText: refPrivilege,
-        canManageReferrals: STRICT_ADMIN_EMAILS.includes(userKey),
+        canManageReferrals: mother,
+        canManageSubAdmins: mother,
+        canHandleAppeals: mother,
         isAdmin: isAdm
       };
 
@@ -1502,12 +1782,224 @@ export default {
       return withCors(
         new Response(JSON.stringify({ ok: true, user: userObj }), {
           status: 200,
-          headers: appendCookiesHeader([sessionCookie, clearOnboardingCookie()])
+          headers: appendCookiesHeader([sessionCookie, clearOnboardingCookie(), clearLockedCookie()])
         })
       );
     }
 
-    // ==================== 7. MEDIA UPLOAD & SERVING ====================
+    // ==================== 7. APPEALS ("KHÁNG CỰ") FOR LOCKED USERS ====================
+    const getLockedActorFromRequest = async () => {
+      const lockedData = await readSignedCookie("nsdn_locked");
+      const sessionData = !lockedData ? await readSignedCookie("nsdn_session") : null;
+      const key = String(lockedData?.userKey || sessionData?.userKey || sessionData?.email || "").trim().toLowerCase();
+      if (!key || !env.DB) return null;
+      await ensureSchema(env.DB);
+      const row = await safeFirst(
+        env.DB,
+        `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`,
+        [key]
+      );
+      if (!row) return null;
+      const lock = await checkAccountLock(env.DB, key);
+      return { row, lock };
+    };
+
+    const pickActiveMotherAdmin = async () => {
+      if (!env.DB) return { key: MOTHER_ADMIN_EMAILS[0], name: "Quản trị viên mẹ" };
+      await ensureSchema(env.DB);
+      const rows = await safeAll(
+        env.DB,
+        `SELECT user_key, name, last_seen_at FROM user_profiles WHERE LOWER(user_key) IN (?1, ?2) ORDER BY last_seen_at DESC`,
+        [MOTHER_ADMIN_EMAILS[0], MOTHER_ADMIN_EMAILS[1]]
+      );
+      const cutoff = Date.now() - 45000;
+      const online = rows.find((r) => Number(r.last_seen_at || 0) >= cutoff);
+      const chosen = online || rows[0];
+      if (chosen) {
+        return {
+          key: String(chosen.user_key).toLowerCase(),
+          name: String(chosen.name || "Quản trị viên mẹ"),
+          isOnline: Number(chosen.last_seen_at || 0) >= cutoff
+        };
+      }
+      return { key: MOTHER_ADMIN_EMAILS[0], name: "Quản trị viên mẹ", isOnline: false };
+    };
+
+    if (url.pathname === "/api/appeals/connect" && request.method === "POST") {
+      const ctxActor = await getLockedActorFromRequest();
+      if (!ctxActor) return jsonErr("Phiên kháng cự đã hết hạn. Vui lòng đăng nhập lại bằng Google.", 401);
+      const { row, lock } = ctxActor;
+      if (!lock.locked) return jsonOk({ ok: true, unlocked: true });
+
+      const userKey = String(row.user_key).toLowerCase();
+      const activeAdmin = await pickActiveMotherAdmin();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+
+      let appeal = await safeFirst(
+        env.DB,
+        `SELECT * FROM appeals WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 1`,
+        [userKey]
+      );
+
+      if (!appeal) {
+        const appealId = `apl_${crypto.randomUUID().slice(0, 12)}`;
+        await safeRun(
+          env.DB,
+          `INSERT INTO appeals (id, user_key, user_id, user_name, user_username, user_avatar, assigned_admin_key, assigned_admin_name, lock_reason, status, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10, ?11)`,
+          [
+            appealId,
+            userKey,
+            row.id || "",
+            row.name || row.email || "Thành viên",
+            row.username || "",
+            row.picture || "",
+            activeAdmin.key,
+            activeAdmin.name,
+            lock.reason || "",
+            nowIso,
+            nowMs
+          ]
+        );
+        appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      } else {
+        // Re-route to currently active mother admin if reopening or previous assigned is offline
+        await safeRun(
+          env.DB,
+          `UPDATE appeals SET status = 'open', assigned_admin_key = ?1, assigned_admin_name = ?2, lock_reason = ?3, updated_at = ?4 WHERE id = ?5`,
+          [activeAdmin.key, activeAdmin.name, lock.reason || "", nowMs, appeal.id]
+        );
+        appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appeal.id]);
+      }
+
+      const messages = await safeAll(
+        env.DB,
+        `SELECT * FROM appeal_messages WHERE appeal_id = ?1 ORDER BY rowid ASC`,
+        [appeal.id]
+      );
+
+      return jsonOk({
+        ok: true,
+        unlocked: false,
+        appeal: {
+          id: appeal.id,
+          assignedAdminKey: appeal.assigned_admin_key,
+          assignedAdminName: appeal.assigned_admin_name,
+          assignedAdminOnline: activeAdmin.isOnline,
+          status: appeal.status,
+          lockReason: appeal.lock_reason
+        },
+        messages: messages.map((m) => ({
+          id: m.id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          senderAvatar: m.sender_avatar,
+          content: m.content,
+          createdAt: toTs(Number(m.created_ts) || m.created_at)
+        }))
+      });
+    }
+
+    if (url.pathname === "/api/appeals/my" && request.method === "GET") {
+      const ctxActor = await getLockedActorFromRequest();
+      if (!ctxActor) return jsonErr("Phiên kháng cự đã hết hạn.", 401);
+      const { row, lock } = ctxActor;
+      if (!lock.locked) return jsonOk({ ok: true, unlocked: true, messages: [] });
+
+      const userKey = String(row.user_key).toLowerCase();
+      const appeal = await safeFirst(
+        env.DB,
+        `SELECT * FROM appeals WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 1`,
+        [userKey]
+      );
+      if (!appeal) return jsonOk({ ok: true, unlocked: false, appeal: null, messages: [] });
+
+      const adminRow = await safeFirst(
+        env.DB,
+        `SELECT name, last_seen_at FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`,
+        [String(appeal.assigned_admin_key || "").toLowerCase()]
+      );
+      const adminOnline = adminRow && Number(adminRow.last_seen_at || 0) >= Date.now() - 45000;
+
+      const messages = await safeAll(
+        env.DB,
+        `SELECT * FROM appeal_messages WHERE appeal_id = ?1 ORDER BY rowid ASC`,
+        [appeal.id]
+      );
+
+      return jsonOk({
+        ok: true,
+        unlocked: false,
+        appeal: {
+          id: appeal.id,
+          assignedAdminKey: appeal.assigned_admin_key,
+          assignedAdminName: adminRow?.name || appeal.assigned_admin_name || "Quản trị viên mẹ",
+          assignedAdminOnline: Boolean(adminOnline),
+          status: appeal.status
+        },
+        messages: messages.map((m) => ({
+          id: m.id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          senderAvatar: m.sender_avatar,
+          content: m.content,
+          createdAt: toTs(Number(m.created_ts) || m.created_at)
+        }))
+      });
+    }
+
+    if (url.pathname === "/api/appeals/my/messages" && request.method === "POST") {
+      const ctxActor = await getLockedActorFromRequest();
+      if (!ctxActor) return jsonErr("Phiên kháng cự đã hết hạn.", 401);
+      const { row, lock } = ctxActor;
+      if (!lock.locked) return jsonOk({ ok: true, unlocked: true });
+
+      const body = await request.json().catch(() => ({}));
+      const content = String(body.content || body.text || "").trim();
+      if (!content) return jsonErr("Vui lòng nhập nội dung kháng cự.", 400);
+      if (content.length > 1000) return jsonErr("Nội dung tối đa 1000 ký tự.", 400);
+
+      const textCheck = await inspectTextViolation(env.DB, null, content, "appeal");
+      if (textCheck.verdict === "profanity") {
+        return jsonErr("Vui lòng giữ lịch sự, không dùng từ ngữ thô tục khi kháng cự.", 400);
+      }
+
+      const userKey = String(row.user_key).toLowerCase();
+      let appeal = await safeFirst(
+        env.DB,
+        `SELECT * FROM appeals WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 1`,
+        [userKey]
+      );
+      if (!appeal) return jsonErr("Chưa kết nối phiên kháng cự.", 400);
+
+      const msgId = crypto.randomUUID();
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `INSERT INTO appeal_messages (id, appeal_id, sender_key, sender_role, sender_name, sender_avatar, content, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8)`,
+        [msgId, appeal.id, userKey, row.name || row.username || "Thành viên", row.picture || "", content, new Date(nowMs).toISOString(), nowMs]
+      );
+      await safeRun(env.DB, `UPDATE appeals SET status = 'open', updated_at = ?1 WHERE id = ?2`, [nowMs, appeal.id]);
+
+      return jsonOk(
+        {
+          ok: true,
+          message: {
+            id: msgId,
+            senderRole: "user",
+            senderName: row.name || row.username || "Thành viên",
+            senderAvatar: row.picture || "",
+            content,
+            createdAt: nowMs
+          }
+        },
+        201
+      );
+    }
+
+    // ==================== 8. MEDIA UPLOAD & SERVING ====================
     const mediaMatch = url.pathname.match(/^\/(?:api\/)?media\/([a-zA-Z0-9._-]+)$/);
     if (mediaMatch && request.method === "GET") {
       const mediaKey = mediaMatch[1];
@@ -1547,7 +2039,7 @@ export default {
       (url.pathname === "/api/upload" || url.pathname === "/api/media") &&
       request.method === "POST"
     ) {
-      let user = await getCurrentUser();
+      let user = await getCurrentUser({ allowLocked: true });
       let actorKey = getUserKey(user);
       if (!user) {
         const pending = await readSignedCookie("nsdn_onboarding");
@@ -1599,12 +2091,7 @@ export default {
           const nsfw = await inspectMedia18Plus({ mimeType: item.mimeType, bytes: item.bytes });
           if (nsfw.is18Plus) {
             if (user) {
-              const punished = await applyPunishment(
-                env.DB,
-                user,
-                "nsfw_media",
-                "Ảnh/video 18+ đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
-              );
+              const punished = await applyPunishment(env.DB, user, "nsfw_media");
               return jsonErr(punished.message, 403, { punishment: punished });
             }
             return jsonErr("Ảnh tải lên vi phạm quy định nội dung 18+.", 403);
@@ -1637,17 +2124,13 @@ export default {
           uploadedUrls.push(mediaUrl);
         }
 
-        return jsonOk({
-          ok: true,
-          urls: uploadedUrls,
-          url: uploadedUrls[0] || ""
-        });
+        return jsonOk({ ok: true, urls: uploadedUrls, url: uploadedUrls[0] || "" });
       } catch (err) {
         return jsonErr(`Lỗi tải ảnh: ${String(err)}`, 500);
       }
     }
 
-    // ==================== 8. POSTS CRUD, INTERACTIONS, POLLS & COMMENTS ====================
+    // ==================== 9. POSTS CRUD, SINGLE POST LINK, INTERACTIONS & COMMENTS ====================
     if (url.pathname === "/api/posts" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       const mode = url.searchParams.get("mode") || "for_you";
@@ -1705,12 +2188,7 @@ export default {
         const mediaCheck = await inspectMedia18Plus({ mediaUrl: img });
         if (mediaCheck.is18Plus) {
           for (const u of images) await deleteMediaEverywhere(u);
-          const punished = await applyPunishment(
-            env.DB,
-            user,
-            "nsfw_media",
-            "Ảnh/video 18+ trong bài viết đã bị xóa ngay lập tức. Tài khoản bị khóa mọi thao tác trong 5 tháng."
-          );
+          const punished = await applyPunishment(env.DB, user, "nsfw_media");
           return jsonErr(punished.message, 403, { punishment: punished });
         }
       }
@@ -1723,12 +2201,7 @@ export default {
       );
       if (textCheck.verdict === "profanity") {
         for (const u of images) await deleteMediaEverywhere(u);
-        const punished = await applyPunishment(
-          env.DB,
-          user,
-          "profanity",
-          "Bài viết chứa từ ngữ thô tục đã bị chặn ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
-        );
+        const punished = await applyPunishment(env.DB, user, "profanity");
         return jsonErr(punished.message, 403, { punishment: punished });
       }
       if (textCheck.verdict === "spam") {
@@ -1782,12 +2255,20 @@ export default {
         }
       }
 
-      const posts = await loadEnrichedPosts(user, {});
-      const created = posts.find((p) => p.id === postId) || null;
-      return jsonOk({ ok: true, post: created }, 201);
+      const posts = await loadEnrichedPosts(user, { postId });
+      return jsonOk({ ok: true, post: posts[0] || null }, 201);
     }
 
     const singlePostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
+    // GET single post (for copy link view)
+    if (singlePostMatch && request.method === "GET") {
+      const currentUser = await getCurrentUser();
+      const postId = decodeURIComponent(singlePostMatch[1]);
+      const posts = await loadEnrichedPosts(currentUser, { postId });
+      if (!posts[0]) return jsonErr("Bài viết không tồn tại, đã bị xóa hoặc bạn không có quyền xem.", 404);
+      return jsonOk({ ok: true, post: posts[0] });
+    }
+
     if (singlePostMatch && request.method === "PUT") {
       const { user, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
@@ -1835,8 +2316,8 @@ export default {
         [content, images[0] || "", JSON.stringify(images), visibility, postId]
       );
 
-      const posts = await loadEnrichedPosts(user, {});
-      return jsonOk({ ok: true, post: posts.find((p) => p.id === postId) || null });
+      const posts = await loadEnrichedPosts(user, { postId });
+      return jsonOk({ ok: true, post: posts[0] || null });
     }
 
     if (singlePostMatch && request.method === "DELETE") {
@@ -2012,8 +2493,8 @@ export default {
         );
       }
 
-      const posts = await loadEnrichedPosts(user, {});
-      const updated = posts.find((p) => p.id === postId) || null;
+      const posts = await loadEnrichedPosts(user, { postId });
+      const updated = posts[0] || null;
       return jsonOk({ ok: true, poll: updated?.poll || null, post: updated });
     }
 
@@ -2058,8 +2539,8 @@ export default {
       await ensureSchema(env.DB);
 
       const profiles = await loadAllProfiles(env.DB);
-      const posts = await loadEnrichedPosts(currentUser, {});
-      const post = posts.find((p) => p.id === postId) || null;
+      const posts = await loadEnrichedPosts(currentUser, { postId });
+      const post = posts[0] || null;
 
       const rows = await safeAll(
         env.DB,
@@ -2070,13 +2551,17 @@ export default {
       const comments = rows.map((c) => {
         const cKey = String(c.author_key || c.author_email || "").trim().toLowerCase();
         const prof = profiles.byKey.get(cKey) || profiles.byId.get(String(c.author_id || "").toLowerCase());
-        const author = formatPublicAuthor(prof, {
-          id: c.author_id || cKey,
-          userKey: cKey,
-          email: c.author_email,
-          name: c.author_name,
-          picture: c.author_picture
-        });
+        const author = formatPublicAuthor(
+          prof,
+          {
+            id: c.author_id || cKey,
+            userKey: cKey,
+            email: c.author_email,
+            name: c.author_name,
+            picture: c.author_picture
+          },
+          profiles.subAdminSet
+        );
         return {
           id: c.id,
           postId: c.post_id,
@@ -2106,12 +2591,7 @@ export default {
 
       const textCheck = await inspectTextViolation(env.DB, user, content, "comment");
       if (textCheck.verdict === "profanity") {
-        const punished = await applyPunishment(
-          env.DB,
-          user,
-          "profanity",
-          "Bình luận thô tục đã bị chặn ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
-        );
+        const punished = await applyPunishment(env.DB, user, "profanity");
         return jsonErr(punished.message, 403, { punishment: punished });
       }
       if (textCheck.verdict === "spam") {
@@ -2272,13 +2752,13 @@ export default {
       return jsonOk({ ok: true, deleted: true, commentCount });
     }
 
-    // ==================== 9. HASHTAGS, SEARCH & USERS ====================
+    // ==================== 10. HASHTAGS, SEARCH & USERS ====================
     if (url.pathname === "/api/hashtags/trending" && request.method === "GET") {
       if (!env.DB) return jsonOk({ ok: true, hashtags: [] });
       await ensureSchema(env.DB);
       const rows = await safeAll(
         env.DB,
-        `SELECT content FROM posts WHERE COALESCE(status, 'approved') != 'hidden' ORDER BY rowid DESC LIMIT 400`
+        `SELECT content FROM posts WHERE COALESCE(status, 'approved') = 'approved' ORDER BY rowid DESC LIMIT 400`
       );
       const tagMap = new Map();
       for (const r of rows) {
@@ -2298,7 +2778,13 @@ export default {
       const currentUser = await getCurrentUser();
       const myKey = getUserKey(currentUser);
       const rawQ = String(url.searchParams.get("q") || "").trim();
+      const pastedPostId = extractPostIdFromQuery(rawQ);
       const q = rawQ.replace(/^@+/, "").toLowerCase();
+
+      if (pastedPostId) {
+        const matchedPosts = await loadEnrichedPosts(currentUser, { postId: pastedPostId });
+        return jsonOk({ ok: true, users: [], hashtags: [], posts: matchedPosts, exactPostId: pastedPostId });
+      }
 
       const profiles = await loadAllProfiles(env.DB);
       const { followingKeys, blockedKeys, blockedByKeys } = await getFollowAndBlockSets(env.DB, myKey);
@@ -2317,13 +2803,13 @@ export default {
         })
         .slice(0, 20)
         .map((p) => {
-          const u = formatPublicAuthor(p);
+          const u = formatPublicAuthor(p, {}, profiles.subAdminSet);
           return { ...u, isFollowing: followingKeys.has(u.userKey) };
         });
 
       const postRows = await safeAll(
         env.DB,
-        `SELECT content FROM posts WHERE COALESCE(status, 'approved') != 'hidden' ORDER BY rowid DESC LIMIT 300`
+        `SELECT content FROM posts WHERE COALESCE(status, 'approved') = 'approved' ORDER BY rowid DESC LIMIT 300`
       );
       const tagMap = new Map();
       for (const r of postRows) {
@@ -2358,7 +2844,7 @@ export default {
         })
         .slice(0, 20)
         .map((p) => {
-          const u = formatPublicAuthor(p);
+          const u = formatPublicAuthor(p, {}, profiles.subAdminSet);
           return { ...u, isFollowing: followingKeys.has(u.userKey) };
         });
 
@@ -2380,7 +2866,7 @@ export default {
       const users = rows
         .map((r) => profiles.byKey.get(r.bd))
         .filter(Boolean)
-        .map((p) => formatPublicAuthor(p));
+        .map((p) => formatPublicAuthor(p, {}, profiles.subAdminSet));
 
       return jsonOk({ ok: true, users });
     }
@@ -2423,7 +2909,6 @@ export default {
         [displayName, bio, avatar, new Date().toISOString(), user.userKey]
       );
 
-      // Sync across all existing posts, comments, notifications, direct messages
       await safeRun(
         env.DB,
         `UPDATE posts SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_key) = ?3 OR LOWER(author_email) = ?3`,
@@ -2544,6 +3029,7 @@ export default {
         return jsonErr("Không tìm thấy thành viên này.", 404);
       }
 
+      const subAdminSet = await getSubAdminEmailsSet(env.DB);
       const targetKey = String(prof.user_key).toLowerCase();
       const { followingKeys, blockedKeys } = await getFollowAndBlockSets(env.DB, myKey);
 
@@ -2560,7 +3046,7 @@ export default {
 
       const isBlocked = blockedKeys.has(targetKey);
       const userObj = {
-        ...formatPublicAuthor(prof),
+        ...formatPublicAuthor(prof, {}, subAdminSet),
         isFollowing: followingKeys.has(targetKey),
         isBlocked,
         followersCount: Number(fRow?.total || 0),
@@ -2573,7 +3059,7 @@ export default {
       return jsonOk({ ok: true, user: userObj, posts, likedPosts });
     }
 
-    // ==================== 10. NOTIFICATIONS ====================
+    // ==================== 11. NOTIFICATIONS ====================
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       const currentUser = await getCurrentUser();
       if (!currentUser || !env.DB) return jsonOk({ ok: true, notifications: [], unreadCount: 0 });
@@ -2595,13 +3081,17 @@ export default {
 
         const actorKey = String(n.actor_key || n.actor_email || "").toLowerCase();
         const prof = profiles.byKey.get(actorKey) || profiles.byId.get(String(n.actor_id || "").toLowerCase());
-        const actor = formatPublicAuthor(prof, {
-          id: n.actor_id || actorKey,
-          userKey: actorKey,
-          email: n.actor_email,
-          name: n.actor_name,
-          picture: n.actor_picture
-        });
+        const actor = formatPublicAuthor(
+          prof,
+          {
+            id: n.actor_id || actorKey,
+            userKey: actorKey,
+            email: n.actor_email,
+            name: n.actor_name,
+            picture: n.actor_picture
+          },
+          profiles.subAdminSet
+        );
 
         const groupKey = `${n.type}:${n.target_id || ""}:${isRead ? "1" : "0"}`;
         if (["like", "repost", "follow"].includes(n.type) && groupedMap.has(groupKey)) {
@@ -2663,7 +3153,7 @@ export default {
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
-    // ==================== 11. CONVERSATIONS & REALTIME SHIM ====================
+    // ==================== 12. CONVERSATIONS & REALTIME SHIM ====================
     const buildConversationsList = async (currentUser) => {
       if (!currentUser || !env.DB) return [];
       await ensureSchema(env.DB);
@@ -2708,7 +3198,7 @@ export default {
 
         const partnerProf = profiles.byKey.get(partnerKey);
         if (!partnerProf || Number(partnerProf.permanently_banned || 0) === 1) continue;
-        const partner = formatPublicAuthor(partnerProf);
+        const partner = formatPublicAuthor(partnerProf, {}, profiles.subAdminSet);
         const messages = msgsByConv.get(c.id) || [];
         const lastMessage = messages.length ? messages[messages.length - 1] : null;
         const unreadCount = messages.filter((m) => m.senderId !== currentUser.id && !m.seen).length;
@@ -2834,12 +3324,7 @@ export default {
       if (text) {
         const check = await inspectTextViolation(env.DB, user, text, "direct_message");
         if (check.verdict === "profanity") {
-          const punished = await applyPunishment(
-            env.DB,
-            user,
-            "profanity",
-            "Tin nhắn thô tục đã bị chặn ngay lập tức. Tài khoản bị khóa mọi thao tác trong 1 ngày."
-          );
+          const punished = await applyPunishment(env.DB, user, "profanity");
           return jsonErr(punished.message, 403, { punishment: punished });
         }
         if (check.verdict === "spam") {
@@ -2905,12 +3390,20 @@ export default {
       );
 
       let pendingReports = null;
+      let pendingAppeals = null;
       if (currentUser.role === "admin") {
         const repRow = await safeFirst(
           env.DB,
           `SELECT COUNT(*) AS total FROM reports WHERE COALESCE(status, 'pending') = 'pending'`
         );
         pendingReports = Number(repRow?.total || 0);
+        if (currentUser.canHandleAppeals) {
+          const aplRow = await safeFirst(
+            env.DB,
+            `SELECT COUNT(*) AS total FROM appeals WHERE COALESCE(status, 'open') = 'open'`
+          );
+          pendingAppeals = Number(aplRow?.total || 0);
+        }
       }
 
       const since = Number(url.searchParams.get("since") || 0);
@@ -2956,6 +3449,7 @@ export default {
         onlineIds,
         unreadNotifs: Number(notifRow?.total || 0),
         pendingReports,
+        pendingAppeals,
         newMessages,
         partnerTyping,
         seenInActiveConv,
@@ -2979,6 +3473,7 @@ export default {
     var lastPollTs = Date.now() - 2000;
     var lastUnreadNotifs = -1;
     var lastPendingReports = -1;
+    var lastPendingAppeals = -1;
     var lastTypingState = false;
     var closed = false;
 
@@ -3009,11 +3504,20 @@ export default {
 
         if (typeof data.pendingReports === "number") {
           var badge = document.getElementById("nav-admin-badge");
-          if (badge) badge.textContent = data.pendingReports;
+          var totalBadge = data.pendingReports + (typeof data.pendingAppeals === "number" ? data.pendingAppeals : 0);
+          if (badge) badge.textContent = totalBadge;
           if (lastPendingReports !== -1 && data.pendingReports > lastPendingReports && typeof window.showToast === "function") {
             window.showToast("Có báo cáo vi phạm mới cần duyệt!", "warning");
           }
           lastPendingReports = data.pendingReports;
+        }
+
+        if (typeof data.pendingAppeals === "number") {
+          if (lastPendingAppeals !== -1 && data.pendingAppeals > lastPendingAppeals && typeof window.showToast === "function") {
+            window.showToast("Có đơn kháng cự mới từ tài khoản bị khóa!", "warning");
+          }
+          lastPendingAppeals = data.pendingAppeals;
+          fire("appeal:refresh", { count: data.pendingAppeals });
         }
 
         if (Array.isArray(data.newMessages)) {
@@ -3078,11 +3582,11 @@ export default {
       );
     }
 
-    // ==================== 12. ADMIN REFERRAL CODES (CHỈ 2 QTV) ====================
+    // ==================== 13. ADMIN REFERRAL CODES (CHỈ 2 QTV MẸ) ====================
     if (url.pathname === "/api/admin/referrals" && request.method === "GET") {
       const currentUser = await getCurrentUser();
-      if (!isStrictReferralCreator(currentUser)) {
-        return jsonErr("Chỉ 2 Quản trị viên được phép quản lý mã giới thiệu.", 403);
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ được phép quản lý mã giới thiệu.", 403);
       }
       if (!env.DB) return jsonOk({ ok: true, referrals: [] });
 
@@ -3110,8 +3614,8 @@ export default {
 
     if (url.pathname === "/api/admin/referrals" && request.method === "POST") {
       const currentUser = await getCurrentUser();
-      if (!isStrictReferralCreator(currentUser)) {
-        return jsonErr("Chỉ 2 Quản trị viên được phép tạo mã giới thiệu.", 403);
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ được phép tạo mã giới thiệu.", 403);
       }
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
@@ -3160,8 +3664,8 @@ export default {
     const delRefMatch = url.pathname.match(/^\/api\/admin\/referrals\/([^/]+)$/);
     if (delRefMatch && request.method === "DELETE") {
       const currentUser = await getCurrentUser();
-      if (!isStrictReferralCreator(currentUser)) {
-        return jsonErr("Chỉ 2 Quản trị viên được phép xóa mã giới thiệu.", 403);
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ được phép xóa mã giới thiệu.", 403);
       }
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
@@ -3171,7 +3675,332 @@ export default {
       return jsonOk({ ok: true, deleted: true, code });
     }
 
-    // ==================== 13. REPORTS & ADMIN ====================
+    // ==================== 14. ADMIN SUB-ADMINS MANAGEMENT (CHỈ QTV MẸ) ====================
+    if (url.pathname === "/api/admin/sub-admins" && request.method === "GET") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền xem.", 403);
+      }
+      if (!env.DB) return jsonOk({ ok: true, motherAdmins: [], subAdmins: [] });
+
+      await ensureSchema(env.DB);
+      const profiles = await loadAllProfiles(env.DB);
+
+      const motherAdmins = MOTHER_ADMIN_EMAILS.map((email) => {
+        const prof = profiles.byKey.get(email);
+        return {
+          email,
+          displayName: prof?.name || email,
+          username: prof?.username || makeHandle(email),
+          avatar: prof?.picture || "",
+          isMotherAdmin: true,
+          deletable: false
+        };
+      });
+
+      const subRows = await safeAll(env.DB, `SELECT * FROM sub_admins ORDER BY rowid DESC`);
+      const subAdmins = subRows.map((s) => {
+        const email = String(s.email || "").trim().toLowerCase();
+        const prof = profiles.byKey.get(email);
+        return {
+          email,
+          addedBy: s.added_by,
+          hasProfile: Boolean(prof),
+          id: prof?.id || email,
+          displayName: prof?.name || email,
+          username: prof?.username || "",
+          avatar: prof?.picture || "",
+          isMotherAdmin: false,
+          deletable: true,
+          createdAt: toTs(Number(s.created_ts) || s.created_at)
+        };
+      });
+
+      return jsonOk({ ok: true, motherAdmins, subAdmins });
+    }
+
+    if (url.pathname === "/api/admin/sub-admins" && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ Quản trị viên mẹ mới có quyền thêm Quản trị viên con.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const body = await request.json().catch(() => ({}));
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonErr("Địa chỉ Gmail không hợp lệ.", 400);
+      }
+      if (isMotherAdminEmail(email)) {
+        return jsonErr("Gmail này đã là Quản trị viên mẹ.", 400);
+      }
+
+      await ensureSchema(env.DB);
+      const nowMs = Date.now();
+      const ins = await runWithError(
+        env.DB,
+        `INSERT INTO sub_admins (email, added_by, created_at, created_ts)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(email) DO NOTHING`,
+        [email, currentUser.email, new Date(nowMs).toISOString(), nowMs]
+      );
+      if (!ins.ok) return jsonErr(`Lỗi thêm QTV con: ${ins.error}`, 500);
+
+      // Update profile immediately if user already registered
+      await safeRun(
+        env.DB,
+        `UPDATE user_profiles SET role = 'admin', badge = 'Quản trị viên con', updated_at = ?1 WHERE LOWER(email) = ?2 OR LOWER(user_key) = ?2`,
+        [new Date(nowMs).toISOString(), email]
+      );
+
+      return jsonOk({ ok: true, email }, 201);
+    }
+
+    const delSubAdminMatch = url.pathname.match(/^\/api\/admin\/sub-admins\/([^/]+)$/);
+    if (delSubAdminMatch && request.method === "DELETE") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ Quản trị viên mẹ mới có quyền xóa Quản trị viên con.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const email = decodeURIComponent(delSubAdminMatch[1]).trim().toLowerCase();
+      if (isMotherAdminEmail(email)) {
+        return jsonErr("Không thể xóa tài khoản Quản trị viên mẹ khỏi hệ thống!", 403);
+      }
+
+      const purgeAccount = url.searchParams.get("purge") === "1";
+      await ensureSchema(env.DB);
+      await safeRun(env.DB, `DELETE FROM sub_admins WHERE LOWER(email) = ?1`, [email]);
+
+      if (purgeAccount) {
+        const prof = await resolveProfileByAny(env.DB, email);
+        const targetId = prof?.id || "";
+        await safeRun(env.DB, `DELETE FROM posts WHERE LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2`, [email, targetId]);
+        await safeRun(env.DB, `DELETE FROM comments WHERE LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2`, [email, targetId]);
+        await safeRun(env.DB, `DELETE FROM post_reactions WHERE LOWER(user_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM poll_votes WHERE LOWER(user_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM user_follows WHERE LOWER(follower_key) = ?1 OR LOWER(target_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM user_blocks WHERE LOWER(blocker_key) = ?1 OR LOWER(blocked_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM notifications WHERE LOWER(recipient_key) = ?1 OR LOWER(actor_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM direct_messages WHERE LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM conversations WHERE LOWER(user1_key) = ?1 OR LOWER(user2_key) = ?1`, [email]);
+        await safeRun(env.DB, `DELETE FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1`, [email]);
+      } else {
+        await safeRun(
+          env.DB,
+          `UPDATE user_profiles SET role = 'member', badge = 'Thành viên', updated_at = ?1 WHERE LOWER(email) = ?2 OR LOWER(user_key) = ?2`,
+          [new Date().toISOString(), email]
+        );
+      }
+
+      return jsonOk({ ok: true, deleted: true, purged: purgeAccount, email });
+    }
+
+    // ==================== 15. ADMIN USERS SEARCH, LOCK / UNLOCK & APPEALS ====================
+    if (url.pathname === "/api/admin/users" && request.method === "GET") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền truy cập.", 403);
+      }
+      if (!env.DB) return jsonOk({ ok: true, users: [] });
+
+      const q = String(url.searchParams.get("q") || "").trim().replace(/^@+/, "").toLowerCase();
+      const statusFilter = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+
+      await ensureSchema(env.DB);
+      const profiles = await loadAllProfiles(env.DB);
+      const users = [];
+
+      for (const row of profiles.list) {
+        const uKey = String(row.user_key || "").toLowerCase();
+        if (!uKey) continue;
+
+        const lock = await checkAccountLock(env.DB, uKey);
+        if (statusFilter === "locked" && !lock.locked) continue;
+
+        const author = formatPublicAuthor(row, {}, profiles.subAdminSet);
+        if (q) {
+          const hit =
+            author.displayName.toLowerCase().includes(q) ||
+            author.username.toLowerCase().includes(q) ||
+            author.email.toLowerCase().includes(q);
+          if (!hit) continue;
+        }
+
+        users.push({
+          ...author,
+          isLocked: lock.locked,
+          permanentBan: Boolean(lock.permanentBan),
+          untilFormatted: lock.untilFormatted || "",
+          durationText: lock.durationText || "",
+          banReason: lock.reason || ""
+        });
+      }
+
+      // Locked users first, then newest
+      users.sort((a, b) => Number(b.isLocked) - Number(a.isLocked));
+      return jsonOk({ ok: true, users: users.slice(0, 80) });
+    }
+
+    const adminLockMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/lock$/);
+    if (adminLockMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền khóa tài khoản.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const targetProf = await resolveProfileByAny(env.DB, adminLockMatch[1]);
+      if (!targetProf) return jsonErr("Không tìm thấy tài khoản.", 404);
+
+      const targetEmail = String(targetProf.email || targetProf.user_key || "").toLowerCase();
+      if (isMotherAdminEmail(targetEmail)) {
+        return jsonErr("Không thể khóa tài khoản Quản trị viên mẹ!", 403);
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const lockType = body.lockType === "timed" ? "timed" : "permanent";
+      const durationMinutes = Number(body.durationMinutes || 60);
+      const reason = String(body.reason || "").trim() || "Vi phạm quy định cộng đồng.";
+
+      const result = await lockUserAccount(env.DB, targetProf, { lockType, durationMinutes, reason });
+      return jsonOk({ ok: true, lock: result });
+    }
+
+    const adminUnlockMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/unlock$/);
+    if (adminUnlockMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền mở khóa tài khoản.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const targetProf = await resolveProfileByAny(env.DB, adminUnlockMatch[1]);
+      if (!targetProf) return jsonErr("Không tìm thấy tài khoản.", 404);
+
+      await unlockUserAccount(env.DB, targetProf);
+      return jsonOk({ ok: true, unlocked: true });
+    }
+
+    if (url.pathname === "/api/admin/appeals" && request.method === "GET") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ mới tiếp nhận kháng cự.", 403);
+      }
+      if (!env.DB) return jsonOk({ ok: true, appeals: [] });
+
+      await ensureSchema(env.DB);
+      const rows = await safeAll(env.DB, `SELECT * FROM appeals ORDER BY updated_at DESC LIMIT 60`);
+      const appeals = [];
+      for (const a of rows) {
+        const lock = await checkAccountLock(env.DB, a.user_key);
+        const msgs = await safeAll(
+          env.DB,
+          `SELECT * FROM appeal_messages WHERE appeal_id = ?1 ORDER BY rowid ASC`,
+          [a.id]
+        );
+        appeals.push({
+          id: a.id,
+          userKey: a.user_key,
+          userId: a.user_id,
+          userName: a.user_name,
+          userUsername: a.user_username,
+          userAvatar: a.user_avatar,
+          assignedAdminKey: a.assigned_admin_key,
+          assignedAdminName: a.assigned_admin_name,
+          lockReason: lock.reason || a.lock_reason,
+          isLocked: lock.locked,
+          permanentBan: Boolean(lock.permanentBan),
+          durationText: lock.durationText || "",
+          status: a.status,
+          updatedAt: toTs(Number(a.updated_at) || a.created_at),
+          messages: msgs.map((m) => ({
+            id: m.id,
+            senderRole: m.sender_role,
+            senderName: m.sender_name,
+            senderAvatar: m.sender_avatar,
+            content: m.content,
+            createdAt: toTs(Number(m.created_ts) || m.created_at)
+          }))
+        });
+      }
+
+      return jsonOk({ ok: true, appeals });
+    }
+
+    const adminAppealMsgMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/messages$/);
+    if (adminAppealMsgMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ mới có quyền phản hồi kháng cự.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const appealId = decodeURIComponent(adminAppealMsgMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const content = String(body.content || body.text || "").trim();
+      if (!content) return jsonErr("Vui lòng nhập nội dung phản hồi.", 400);
+
+      await ensureSchema(env.DB);
+      const appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!appeal) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
+
+      const msgId = crypto.randomUUID();
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `INSERT INTO appeal_messages (id, appeal_id, sender_key, sender_role, sender_name, sender_avatar, content, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'admin', ?4, ?5, ?6, ?7, ?8)`,
+        [msgId, appealId, currentUser.userKey, currentUser.displayName, currentUser.avatar, content, new Date(nowMs).toISOString(), nowMs]
+      );
+      await safeRun(
+        env.DB,
+        `UPDATE appeals SET assigned_admin_key = ?1, assigned_admin_name = ?2, updated_at = ?3 WHERE id = ?4`,
+        [currentUser.userKey, currentUser.displayName, nowMs, appealId]
+      );
+
+      return jsonOk(
+        {
+          ok: true,
+          message: {
+            id: msgId,
+            senderRole: "admin",
+            senderName: currentUser.displayName,
+            senderAvatar: currentUser.avatar,
+            content,
+            createdAt: nowMs
+          }
+        },
+        201
+      );
+    }
+
+    const adminAppealResolveMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/resolve$/);
+    if (adminAppealResolveMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser?.isMotherAdmin) {
+        return jsonErr("Chỉ 2 Quản trị viên mẹ mới có quyền xử lý kháng cự.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const appealId = decodeURIComponent(adminAppealResolveMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const unlockUser = Boolean(body.unlock);
+
+      await ensureSchema(env.DB);
+      const appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!appeal) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
+
+      if (unlockUser) {
+        const prof = await resolveProfileByAny(env.DB, appeal.user_key);
+        if (prof) await unlockUserAccount(env.DB, prof);
+      }
+      await safeRun(env.DB, `UPDATE appeals SET status = 'resolved', updated_at = ?1 WHERE id = ?2`, [Date.now(), appealId]);
+      return jsonOk({ ok: true, unlocked: unlockUser });
+    }
+
+    // ==================== 16. REPORTS & ADMIN ACTIONS ====================
     if (url.pathname === "/api/reports" && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
@@ -3196,9 +4025,7 @@ export default {
         return jsonErr(`Không thể lưu báo cáo vào database: ${insertRes.error}`, 500);
       }
 
-      const adminTargets = new Set(getAllAdminEmails());
-      const adminRows = await safeAll(env.DB, `SELECT user_key FROM user_profiles WHERE role = 'admin'`);
-      for (const a of adminRows) if (a.user_key) adminTargets.add(String(a.user_key).toLowerCase());
+      const adminTargets = await getAllAdminEmails(env.DB);
       for (const adminKey of adminTargets) {
         await createNotification({
           recipientKey: adminKey,
@@ -3231,13 +4058,17 @@ export default {
           const aKey = String(postRow.author_key || postRow.author_email || "").trim().toLowerCase();
           const aId = String(postRow.author_id || "").trim().toLowerCase();
           const prof = profiles.byKey.get(aKey) || profiles.byId.get(aId) || null;
-          postAuthor = formatPublicAuthor(prof, {
-            id: postRow.author_id || aKey,
-            userKey: aKey,
-            email: postRow.author_email,
-            name: postRow.author_name,
-            picture: postRow.author_picture
-          });
+          postAuthor = formatPublicAuthor(
+            prof,
+            {
+              id: postRow.author_id || aKey,
+              userKey: aKey,
+              email: postRow.author_email,
+              name: postRow.author_name,
+              picture: postRow.author_picture
+            },
+            profiles.subAdminSet
+          );
         }
 
         reports.push({
@@ -3248,15 +4079,20 @@ export default {
           reporterUsername: r.reporter_username || r.reporter_key || "user",
           createdAt: toTs(Number(r.created_ts) || r.created_at),
           post: postRow
-            ? { id: postRow.id, content: postRow.content, isHidden: postRow.status === "hidden" }
+            ? { id: postRow.id, content: postRow.content, isHidden: postRow.status !== "approved" }
             : null,
           postAuthor
         });
       }
 
       const pendingCount = reports.filter((r) => r.status === "pending").length;
-      const hiddenRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'hidden'`);
-      const bannedRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM user_profiles WHERE permanently_banned = 1`);
+      const hiddenRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status != 'approved'`);
+      const nowIso = new Date().toISOString();
+      const bannedRow = await safeFirst(
+        env.DB,
+        `SELECT COUNT(*) AS total FROM user_profiles WHERE permanently_banned = 1 OR (suspended_until != '' AND suspended_until > ?1)`,
+        [nowIso]
+      );
 
       return jsonOk({
         ok: true,
@@ -3295,7 +4131,7 @@ export default {
         );
         if (!postRow) return jsonErr("Không tìm thấy bài viết để xác định tài khoản.", 404);
 
-        const targetProf =
+        let targetProf =
           (await resolveProfileByAny(env.DB, postRow.author_key)) ||
           (await resolveProfileByAny(env.DB, postRow.author_email)) ||
           (await resolveProfileByAny(env.DB, postRow.author_id));
@@ -3307,49 +4143,38 @@ export default {
           .toLowerCase();
 
         if (!targetKey) return jsonErr("Không xác định được tài khoản tác giả.", 400);
-        if (isAdminEmail(targetKey) || (targetProf?.email && isAdminEmail(targetProf.email))) {
-          return jsonErr("Không thể khóa tài khoản Quản trị viên.", 403);
+        if (isMotherAdminEmail(targetKey) || (targetProf?.email && isMotherAdminEmail(targetProf.email))) {
+          return jsonErr("Không thể khóa tài khoản Quản trị viên mẹ.", 403);
         }
 
-        const banReason = "Tài khoản đã bị Quản trị viên khóa do vi phạm tiêu chuẩn cộng đồng.";
-        if (targetProf) {
+        if (!targetProf) {
           await safeRun(
             env.DB,
-            `UPDATE user_profiles SET permanently_banned = 1, ban_reason = ?1, updated_at = ?2
-             WHERE LOWER(user_key) = ?3 OR LOWER(email) = ?3 OR LOWER(id) = ?4`,
-            [banReason, new Date().toISOString(), targetKey, String(postRow.author_id || "").toLowerCase()]
-          );
-        } else {
-          await safeRun(
-            env.DB,
-            `INSERT INTO user_profiles (user_key, id, email, username, name, permanently_banned, ban_reason, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)
-             ON CONFLICT(user_key) DO UPDATE SET permanently_banned = 1, ban_reason = excluded.ban_reason`,
+            `INSERT INTO user_profiles (user_key, id, email, username, name, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(user_key) DO NOTHING`,
             [
               targetKey,
               String(postRow.author_id || (await makeStableUserId(targetKey))),
               String(postRow.author_email || targetKey),
               makeHandle(postRow.author_email || postRow.author_name || targetKey),
               String(postRow.author_name || "Thành viên"),
-              banReason,
               new Date().toISOString()
             ]
           );
+          targetProf = await resolveProfileByAny(env.DB, targetKey);
         }
 
-        await safeRun(
-          env.DB,
-          `UPDATE posts SET status = 'hidden'
-           WHERE LOWER(author_key) = ?1 OR LOWER(author_email) = ?1 OR author_id = ?2`,
-          [targetKey, String(postRow.author_id || targetProf?.id || "")]
-        );
+        const lockType = body.lockType === "timed" ? "timed" : "permanent";
+        const durationMinutes = Number(body.durationMinutes || 60);
+        const reason = String(body.reason || report.reason || "").trim() || "Vi phạm tiêu chuẩn cộng đồng.";
+        await lockUserAccount(env.DB, targetProf, { lockType, durationMinutes, reason });
       }
 
       await safeRun(env.DB, `UPDATE reports SET status = 'resolved' WHERE id = ?1`, [reportId]);
       return jsonOk({ ok: true });
     }
 
-    // ==================== 14. STATIC ASSETS + REALTIME INJECTION ====================
+    // ==================== 17. STATIC ASSETS + REALTIME INJECTION ====================
     if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
       const assetRes = await env.ASSETS.fetch(request);
       const cType = assetRes.headers.get("content-type") || "";
