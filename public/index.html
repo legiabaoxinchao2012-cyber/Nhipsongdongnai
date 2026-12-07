@@ -106,7 +106,7 @@
                     <div class="p-4 rounded-2xl bg-white/[0.07] border border-white/10 backdrop-blur-sm">
                         <div class="w-9 h-9 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center mb-2.5"><i class="fa-solid fa-shield-heart"></i></div>
                         <h3 class="font-bold text-sm text-white mb-1">100% Thành viên thật</h3>
-                        <p class="text-xs text-slate-300 leading-relaxed">Không tài khoản ảo, xác thực qua Google &amp; bảo vệ riêng tư.</p>
+                        <p class="text-xs text-slate-300 leading-relaxed">Không tài khoản ảo, xác thực qua Google &amp; khóa bảo vệ trang cá nhân.</p>
                     </div>
                 </div>
             </div>
@@ -409,7 +409,6 @@
         </div>
     </div>
 
-    <!-- Modal tự xóa tài khoản (chờ 5 ngày) -->
     <div id="delete-account-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
         <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-rose-200 space-y-4">
             <div class="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -754,13 +753,8 @@
             } catch {}
         }
 
-        function startAppealPoll() {
-            stopAppealPoll();
-            appealPollTimer = setInterval(pollAppealNow, 2000);
-        }
-        function stopAppealPoll() {
-            if (appealPollTimer) { clearInterval(appealPollTimer); appealPollTimer = null; }
-        }
+        function startAppealPoll() { stopAppealPoll(); appealPollTimer = setInterval(pollAppealNow, 2000); }
+        function stopAppealPoll() { if (appealPollTimer) { clearInterval(appealPollTimer); appealPollTimer = null; } }
 
         function enforceAuthGate(noticeMsg = '') {
             stopAppealPoll();
@@ -967,6 +961,9 @@
 
             socket.on('chat:new', (msg) => {
                 if (!msg) return;
+                if (msg.senderId && msg.senderId !== currentUser.id) {
+                    onlineUserIds.add(msg.senderId);
+                }
                 const conv = conversationsCache.find(c => c.id === msg.conversationId);
                 if (conv) {
                     if (!conv.messages.some(m => m.id === msg.id)) {
@@ -986,17 +983,20 @@
                     if (currentRoute === '/messages') {
                         if (activeConversationId === msg.conversationId) {
                             appendOrRefreshChatBody(conv);
+                            updateConvPreviewInSidebar(conv);
+                            updateChatPresenceIndicators();
                         } else {
                             renderMessagesView(true);
                         }
                     }
+                    updateMsgBadgeFromCache();
                 } else {
                     if (msg.senderId !== currentUser.id) {
                         showToast(`Bạn có tin nhắn mới: ${msg.image ? '📷 Ảnh' : (msg.text || '').slice(0, 40)}`, 'info');
                     }
                     if (currentRoute === '/messages') renderMessagesView(true);
+                    else refreshBadges();
                 }
-                updateMsgBadgeFromCache();
             });
 
             socket.on('chat:recalled', (rm) => {
@@ -1016,6 +1016,7 @@
                     if (currentRoute === '/messages') {
                         if (activeConversationId === rm.conversationId) {
                             appendOrRefreshChatBody(conv);
+                            updateConvPreviewInSidebar(conv);
                         } else {
                             renderMessagesView(true);
                         }
@@ -1599,7 +1600,7 @@
                     </form>
                 `;
                 if (replyToCommentId) document.getElementById('comment-input')?.focus();
-            } catch (e) { showToast(e.message, 'error'); }
+            } catch (e) { showToast(e.message, 'error'); closeCommentsModal(); }
         }
         function buildCommentThreadHTML(c, allComments, post) {
             const cAuthor = safeAuthor(c.author);
@@ -1727,15 +1728,34 @@
                 const posts = Array.isArray(rawPosts) ? rawPosts : [];
                 const likedPosts = Array.isArray(rawLiked) ? rawLiked : [];
                 const isOwn = user.id === currentUser.id;
-                const pinnedPost = user.pinnedPostId ? posts.find(p => p.id === user.pinnedPostId) : null;
+                const canViewContent = user.canViewLockedContent !== false;
+                const pinnedPost = (canViewContent && user.pinnedPostId) ? posts.find(p => p.id === user.pinnedPostId) : null;
                 const regularPosts = posts.filter(p => !pinnedPost || p.id !== pinnedPost.id);
                 const mediaPosts = posts.filter(p => Array.isArray(p.images) && p.images.length > 0);
 
                 let tabHtml = '';
-                if (user.isBlocked) tabHtml = `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Bạn đang chặn người dùng này.</div>`;
-                else if (profileSubTab === 'posts') tabHtml = `${pinnedPost ? buildPostCardHTML(pinnedPost, true) : ''}${regularPosts.map(p => buildPostCardHTML(p)).join('')}${posts.length === 0 ? '<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa có bài viết nào.</div>' : ''}`;
-                else if (profileSubTab === 'media') tabHtml = mediaPosts.length > 0 ? mediaPosts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa có hình ảnh nào.</div>`;
-                else tabHtml = likedPosts.length > 0 ? likedPosts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa thích bài viết nào.</div>`;
+                if (user.isBlocked) {
+                    tabHtml = `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Bạn đang chặn người dùng này.</div>`;
+                } else if (!canViewContent) {
+                    tabHtml = `
+                        <div class="bg-white rounded-3xl border border-sky-200 p-8 sm:p-10 text-center space-y-3 shadow-sm">
+                            <div class="w-16 h-16 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto text-3xl border border-sky-100">
+                                <i class="fa-solid fa-user-shield"></i>
+                            </div>
+                            <h3 class="font-display font-bold text-lg text-slate-900">${escapeHtml(user.displayName)} đã khóa bảo vệ trang cá nhân</h3>
+                            <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                                Chỉ những người đã theo dõi và được đồng ý mới có thể xem bài viết, hình ảnh và thông tin chi tiết trên trang cá nhân này.
+                            </p>
+                            ${user.followStatus === 'none' ? `<button onclick="toggleFollow('${escapeHtml(user.id)}')" class="mt-2 px-5 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow">+ Gửi yêu cầu theo dõi</button>` : ''}
+                        </div>
+                    `;
+                } else if (profileSubTab === 'posts') {
+                    tabHtml = `${pinnedPost ? buildPostCardHTML(pinnedPost, true) : ''}${regularPosts.map(p => buildPostCardHTML(p)).join('')}${posts.length === 0 ? '<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa có bài viết nào.</div>' : ''}`;
+                } else if (profileSubTab === 'media') {
+                    tabHtml = mediaPosts.length > 0 ? mediaPosts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa có hình ảnh nào.</div>`;
+                } else {
+                    tabHtml = likedPosts.length > 0 ? likedPosts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-500">Chưa thích bài viết nào.</div>`;
+                }
 
                 const incomingReqBanner = (!isOwn && user.incomingFollowStatus === 'pending') ? `
                     <div class="rounded-3xl bg-gradient-to-r from-sky-50 via-brand-50 to-emerald-50 border border-brand-300 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -1753,18 +1773,30 @@
                     </div>
                 ` : '';
 
+                const ownLockBanner = (isOwn && user.isProfileLocked) ? `
+                    <div class="rounded-3xl bg-gradient-to-r from-sky-50 to-indigo-50 border border-sky-200 p-4 sm:p-5 flex items-center gap-3.5 shadow-sm">
+                        <div class="w-11 h-11 rounded-2xl bg-sky-600 text-white flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-user-shield"></i></div>
+                        <div class="text-xs sm:text-sm text-sky-950">
+                            <div class="font-bold">Bạn đã khóa bảo vệ trang cá nhân</div>
+                            <p class="text-sky-800/80 text-xs mt-0.5">Chỉ những người đã đồng ý theo dõi mới xem được bài viết, hình ảnh và thông tin chi tiết của bạn.</p>
+                        </div>
+                    </div>
+                ` : '';
+
                 container.innerHTML = `
                     ${incomingReqBanner}
+                    ${ownLockBanner}
                     <div class="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-sm">
                         <div class="h-36 sm:h-44 bg-gradient-to-r ${user.cover || 'from-brand-500 to-sunset-500'} relative"><button onclick="navigateTo('/feed')" class="absolute top-3 left-3 w-9 h-9 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60"><i class="fa-solid fa-arrow-left text-sm"></i></button></div>
                         <div class="px-5 sm:px-7 pb-6">
                             <div class="flex flex-wrap items-end justify-between gap-3 -mt-12 mb-4 relative z-10">
-                                <img src="${user.avatar}" class="w-24 h-24 rounded-3xl object-cover border-4 border-white shadow-lg bg-white">
+                                <img src="${user.avatar}" ${canViewContent ? `onclick="openLightbox('${user.avatar}')"` : ''} class="w-24 h-24 rounded-3xl object-cover border-4 border-white shadow-lg bg-white ${canViewContent ? 'cursor-zoom-in' : ''}">
                                 <div class="flex flex-wrap items-center gap-2">
                                     ${isOwn ? `
-                                        <button onclick="openEditProfileModal()" class="px-4 py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-pen mr-1.5"></i>Chỉnh sửa hồ sơ</button>
-                                        ${!currentUser.isMotherAdmin ? `<button onclick="openDeleteAccountModal()" class="px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-user-xmark mr-1.5"></i>Xóa tài khoản</button>` : ''}
-                                        <button onclick="logout()" class="px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-right-from-bracket mr-1.5"></i>Đăng xuất</button>
+                                        <button onclick="openEditProfileModal()" class="px-3.5 py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-pen mr-1.5"></i>Chỉnh sửa</button>
+                                        <button onclick="toggleMyProfileLock()" class="px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-bold shadow-sm ${user.isProfileLocked ? 'bg-sky-600 hover:bg-sky-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-800'}"><i class="fa-solid ${user.isProfileLocked ? 'fa-shield-halved' : 'fa-lock'} mr-1.5"></i>${user.isProfileLocked ? 'Đang khóa bảo vệ' : 'Khóa trang cá nhân'}</button>
+                                        ${!currentUser.isMotherAdmin ? `<button onclick="openDeleteAccountModal()" class="px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-user-xmark mr-1.5"></i>Xóa TK</button>` : ''}
+                                        <button onclick="logout()" class="px-3.5 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
                                     ` : `
                                         <button onclick="toggleFollow('${user.id}')" class="${getFollowButtonClass(user.followStatus, user.isFollowing)}">${getFollowButtonText(user.followStatus, user.isFollowing)}</button>
                                         ${user.canMessage ? `
@@ -1776,22 +1808,39 @@
                                     `}
                                 </div>
                             </div>
-                            <div class="flex flex-wrap items-center gap-2"><h2 class="font-display text-2xl font-extrabold text-slate-900">${escapeHtml(user.displayName)}</h2><span class="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-xs font-bold"><i class="fa-solid fa-award mr-1 text-sunset-500"></i>${escapeHtml(user.badge)}</span></div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h2 class="font-display text-2xl font-extrabold text-slate-900">${escapeHtml(user.displayName)}</h2>
+                                <span class="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-xs font-bold"><i class="fa-solid fa-award mr-1 text-sunset-500"></i>${escapeHtml(user.badge)}</span>
+                                ${user.isProfileLocked ? `<span class="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold"><i class="fa-solid fa-shield-halved mr-1"></i>Đã khóa bảo vệ</span>` : ''}
+                            </div>
                             <p class="text-sm text-slate-500 font-medium">@${user.username}</p>
-                            ${user.dob ? `<p class="text-xs text-slate-400 mt-1"><i class="fa-solid fa-cake-candles mr-1.5 text-sunset-400"></i>Sinh ngày: ${escapeHtml(formatDobDisplay(user.dob))}</p>` : ''}
-                            <p class="mt-3 text-sm text-slate-700 leading-relaxed">${escapeHtml(user.bio || '')}</p>
-                            <div class="mt-4 flex items-center gap-6 text-sm"><div><strong class="text-slate-900">${user.followingCount || 0}</strong> <span class="text-slate-500">Đang theo dõi</span></div><div><strong class="text-slate-900">${user.followersCount || 0}</strong> <span class="text-slate-500">Người theo dõi</span></div><div><strong class="text-slate-900">${posts.length}</strong> <span class="text-slate-500">Bài viết</span></div></div>
+                            ${canViewContent && user.dob ? `<p class="text-xs text-slate-400 mt-1"><i class="fa-solid fa-cake-candles mr-1.5 text-sunset-400"></i>Sinh ngày: ${escapeHtml(formatDobDisplay(user.dob))}</p>` : ''}
+                            ${canViewContent ? `
+                                <p class="mt-3 text-sm text-slate-700 leading-relaxed">${escapeHtml(user.bio || '')}</p>
+                                <div class="mt-4 flex items-center gap-6 text-sm"><div><strong class="text-slate-900">${user.followingCount || 0}</strong> <span class="text-slate-500">Đang theo dõi</span></div><div><strong class="text-slate-900">${user.followersCount || 0}</strong> <span class="text-slate-500">Người theo dõi</span></div><div><strong class="text-slate-900">${posts.length}</strong> <span class="text-slate-500">Bài viết</span></div></div>
+                            ` : ''}
                         </div>
-                        <div class="grid grid-cols-3 border-t border-slate-100 text-xs sm:text-sm font-bold">
-                            <button onclick="profileSubTab='posts'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'posts' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Bài viết</button>
-                            <button onclick="profileSubTab='media'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'media' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Hình ảnh</button>
-                            <button onclick="profileSubTab='likes'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'likes' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Đã thích</button>
-                        </div>
+                        ${canViewContent ? `
+                            <div class="grid grid-cols-3 border-t border-slate-100 text-xs sm:text-sm font-bold">
+                                <button onclick="profileSubTab='posts'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'posts' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Bài viết</button>
+                                <button onclick="profileSubTab='media'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'media' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Hình ảnh</button>
+                                <button onclick="profileSubTab='likes'; renderProfileView('${user.username}')" class="py-3.5 ${profileSubTab === 'likes' ? 'text-brand-600 border-b-2 border-brand-600 bg-brand-50/40' : 'text-slate-500 hover:bg-slate-50'}">Đã thích</button>
+                            </div>
+                        ` : ''}
                     </div>
-                    ${buildReferralBannerHTML(user)}
+                    ${canViewContent ? buildReferralBannerHTML(user) : ''}
                     <div class="space-y-4">${tabHtml}</div>
                 `;
             } catch (err) { container.innerHTML = `<div class="bg-white rounded-3xl p-10 text-center text-slate-500">${escapeHtml(err.message)}</div>`; }
+        }
+
+        async function toggleMyProfileLock() {
+            try {
+                const res = await apiFetch('/api/users/me/profile-lock', { method: 'POST' });
+                currentUser = res.user;
+                showToast(res.isProfileLocked ? 'Đã khóa bảo vệ trang cá nhân! Chỉ người bạn đồng ý theo dõi mới xem được.' : 'Đã mở khóa trang cá nhân!', 'success');
+                renderProfileView(currentUser.username);
+            } catch (err) { showToast(err.message, 'error'); }
         }
 
         async function acceptFollowRequest(followerId) {
@@ -1904,14 +1953,25 @@
                     ${list.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">Chưa có thông báo nào.</div>` : ''}
                     ${list.map(n => {
                         const firstActor = safeAuthor((n.actors && n.actors[0]) || {});
-                        const statusPill = n.type === 'follow_request'
-                            ? (n.followStatus === 'pending'
-                                ? `<span class="inline-block ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Chờ duyệt — Bấm để xem trang cá nhân</span>`
-                                : n.followStatus === 'accepted'
-                                ? `<span class="inline-block ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Đã chấp nhận</span>`
-                                : '')
-                            : '';
-                        return `<button onclick="handleNotificationClick('${n.id}')" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors ${n.isRead ? '' : 'bg-brand-50/40'}"><div class="relative shrink-0"><img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div><div class="flex-1 min-w-0"><p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')}${statusPill}</p><span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)} • ${formatMsgDateTime(n.createdAt)}</span></div>${!n.isRead ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0 mt-2"></span>` : ''}</button>`;
+                        const isPendingReq = n.type === 'follow_request' && n.followStatus === 'pending';
+                        const isAcceptedReq = n.type === 'follow_request' && n.followStatus === 'accepted';
+                        return `
+                            <div onclick="handleNotificationClick('${n.id}')" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors cursor-pointer ${n.isRead ? '' : 'bg-brand-50/40'}">
+                                <div class="relative shrink-0"><img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div>
+                                <div class="flex-1 min-w-0">
+                                    <p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')} ${isAcceptedReq ? '<span class="inline-block ml-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Đã chấp nhận</span>' : ''}</p>
+                                    <span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)} • ${formatMsgDateTime(n.createdAt)}</span>
+                                    ${isPendingReq ? `
+                                        <div class="flex items-center gap-2 mt-2.5">
+                                            <button type="button" onclick="event.stopPropagation(); acceptFollowRequest('${escapeHtml(firstActor.id)}')" class="px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Chấp nhận</button>
+                                            <button type="button" onclick="event.stopPropagation(); rejectFollowRequest('${escapeHtml(firstActor.id)}')" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Từ chối</button>
+                                            <span class="text-[11px] text-slate-400">(hoặc bấm để xem trang cá nhân)</span>
+                                        </div>
+                                    ` : ''}
+                                </div>
+                                ${!n.isRead ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0 mt-2"></span>` : ''}
+                            </div>
+                        `;
                     }).join('')}
                 </div>
             `;
@@ -1932,7 +1992,7 @@
         }
         async function markAllNotificationsRead() { await apiFetch('/api/notifications/read-all', { method: 'POST' }); refreshBadges(); renderNotificationsView(); showToast('Đã đánh dấu đọc tất cả thông báo.'); }
 
-        // ==================== MESSAGES (CHỈ ĐÃ ĐỒNG Ý THEO DÕI + NGÀY GIỜ + THU HỒI) ====================
+        // ==================== MESSAGES ====================
         function buildChatMessagesHTML(conv) {
             const msgs = conv.messages || [];
             if (msgs.length === 0) {
@@ -1979,10 +2039,28 @@
             scrollBox.scrollTop = scrollBox.scrollHeight;
         }
 
+        function updateConvPreviewInSidebar(conv) {
+            const prevEl = document.getElementById('conv-preview-' + conv.id);
+            const timeEl = document.getElementById('conv-time-' + conv.id);
+            if (prevEl && conv.lastMessage) {
+                prevEl.textContent = conv.lastMessage.isRecalled
+                    ? 'Tin nhắn đã được thu hồi'
+                    : (conv.lastMessage.image ? '📷 Đã gửi ảnh' : (conv.lastMessage.text || ''));
+            }
+            if (timeEl && conv.lastMessage) {
+                timeEl.textContent = timeAgo(conv.lastMessage.createdAt);
+            }
+        }
+
         function updateChatPresenceIndicators() {
+            document.querySelectorAll('[data-online-dot]').forEach(dot => {
+                const uid = dot.getAttribute('data-online-dot');
+                const isOn = uid ? onlineUserIds.has(uid) : false;
+                dot.classList.toggle('hidden', !isOn);
+            });
             const activeConv = conversationsCache.find(c => c.id === activeConversationId);
             if (activeConv?.partner?.id) {
-                const isOnline = onlineUserIds.has(activeConv.partner.id);
+                const isOnline = onlineUserIds.has(activeConv.partner.id) || Boolean(activeConv.partner.isOnline);
                 const statusEl = document.getElementById('active-chat-status');
                 const dotEl = document.getElementById('active-chat-dot');
                 if (statusEl) {
@@ -2001,6 +2079,9 @@
             const convRes = await apiFetch('/api/conversations');
             conversationsCache = Array.isArray(convRes.conversations) ? convRes.conversations : [];
             acceptedContactsCache = Array.isArray(convRes.contacts) ? convRes.contacts : [];
+            if (Array.isArray(convRes.onlineIds)) {
+                convRes.onlineIds.forEach(id => onlineUserIds.add(id));
+            }
 
             if (activeConversationId && !conversationsCache.some(c => c.id === activeConversationId)) {
                 activeConversationId = null;
@@ -2016,7 +2097,7 @@
             updateMsgBadgeFromCache();
 
             const partner = activeConv ? safeAuthor(activeConv.partner) : null;
-            const isPartnerOnline = partner && partner.id ? onlineUserIds.has(partner.id) : false;
+            const isPartnerOnline = partner && partner.id ? (onlineUserIds.has(partner.id) || Boolean(partner.isOnline)) : false;
             const unstartedContacts = acceptedContactsCache.filter(ct => !ct.conversationId);
 
             container.innerHTML = `
@@ -2039,18 +2120,18 @@
                             ` : ''}
                             ${conversationsCache.map(c => {
                                 const cp = safeAuthor(c.partner);
-                                const online = cp.id ? onlineUserIds.has(cp.id) : false;
+                                const online = cp.id ? (onlineUserIds.has(cp.id) || Boolean(cp.isOnline)) : false;
                                 const previewTxt = c.lastMessage
                                     ? (c.lastMessage.isRecalled ? 'Tin nhắn đã được thu hồi' : (c.lastMessage.image ? '📷 Đã gửi ảnh' : (c.lastMessage.text || '')))
                                     : 'Bắt đầu trò chuyện';
-                                return `<button onclick="activeConversationId='${c.id}'; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover">${online ? `<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}</div><div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</span><span class="text-[10px] text-slate-400 shrink-0">${c.lastMessage ? timeAgo(c.lastMessage.createdAt) : ''}</span></div><p class="text-xs truncate ${c.unreadCount > 0 ? 'font-bold text-slate-900' : 'text-slate-500'}">${escapeHtml(previewTxt)}</p></div>${c.unreadCount > 0 ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0"></span>` : ''}</button>`;
+                                return `<button onclick="activeConversationId='${c.id}'; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</span><span id="conv-time-${escapeHtml(c.id)}" class="text-[10px] text-slate-400 shrink-0">${c.lastMessage ? timeAgo(c.lastMessage.createdAt) : ''}</span></div><p id="conv-preview-${escapeHtml(c.id)}" class="text-xs truncate ${c.unreadCount > 0 ? 'font-bold text-slate-900' : 'text-slate-500'}">${escapeHtml(previewTxt)}</p></div>${c.unreadCount > 0 ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0"></span>` : ''}</button>`;
                             }).join('')}
                             ${unstartedContacts.length > 0 ? `
                                 <div class="px-4 py-2 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Đã đồng ý theo dõi — Sẵn sàng nhắn tin</div>
                                 ${unstartedContacts.map(ct => {
                                     const cp = safeAuthor(ct.partner);
-                                    const online = cp.id ? onlineUserIds.has(cp.id) : false;
-                                    return `<button onclick="startChatWith('${escapeHtml(cp.id)}')" class="w-full p-3.5 flex items-center gap-3 text-left hover:bg-brand-50/40"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-10 h-10 rounded-full border border-slate-200 object-cover">${online ? `<span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span>` : ''}</div><div class="flex-1 min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</div><div class="text-[11px] text-brand-600 font-semibold">@${escapeHtml(cp.username)} • Nhấn để nhắn tin</div></div></button>`;
+                                    const online = cp.id ? (onlineUserIds.has(cp.id) || Boolean(cp.isOnline)) : false;
+                                    return `<button onclick="startChatWith('${escapeHtml(cp.id)}')" class="w-full p-3.5 flex items-center gap-3 text-left hover:bg-brand-50/40"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-10 h-10 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</div><div class="text-[11px] text-brand-600 font-semibold">@${escapeHtml(cp.username)} • Nhấn để nhắn tin</div></div></button>`;
                                 }).join('')}
                             ` : ''}
                         </div>
@@ -2110,6 +2191,7 @@
                         if (!conv.messages.some(m => m.id === res.message.id)) conv.messages.push(res.message);
                         conv.lastMessage = res.message;
                         appendOrRefreshChatBody(conv);
+                        updateConvPreviewInSidebar(conv);
                     }
                 }
                 inp.focus();
@@ -2127,6 +2209,7 @@
                             if (!conv.messages.some(m => m.id === res.message.id)) conv.messages.push(res.message);
                             conv.lastMessage = res.message;
                             appendOrRefreshChatBody(conv);
+                            updateConvPreviewInSidebar(conv);
                         }
                     }
                 }
@@ -2148,6 +2231,7 @@
                         conv.lastMessage = { ...conv.lastMessage, isRecalled: true, text: 'Tin nhắn đã được thu hồi', image: null };
                     }
                     appendOrRefreshChatBody(conv);
+                    updateConvPreviewInSidebar(conv);
                 }
                 showToast('Đã thu hồi tin nhắn!', 'success');
             } catch (err) { showToast(err.message, 'error'); }
@@ -2536,6 +2620,7 @@
                 updateNotifBadgeUI(notifs.unreadCount || 0);
                 conversationsCache = Array.isArray(convs.conversations) ? convs.conversations : [];
                 acceptedContactsCache = Array.isArray(convs.contacts) ? convs.contacts : [];
+                if (Array.isArray(convs.onlineIds)) convs.onlineIds.forEach(id => onlineUserIds.add(id));
                 updateMsgBadgeFromCache();
             } catch {}
         }
