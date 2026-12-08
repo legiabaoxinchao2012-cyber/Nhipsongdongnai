@@ -410,7 +410,6 @@ export default {
       }
     };
 
-    // Tự động nâng cấp bảng cũ nếu cấu trúc bảng cũ có cột NOT NULL lạ hoặc thiếu cột cốt lõi
     const migrateTableIfIncompatible = async (db, tableName, createNewSql, requiredCols, selectMappingFn) => {
       try {
         const info = await db.prepare(`PRAGMA table_info(${tableName})`).all();
@@ -638,7 +637,6 @@ export default {
 
       for (const sql of createStatements) await safeRun(db, sql);
 
-      // Migrate bảng cũ nếu thiếu cột cốt lõi hoặc có cột NOT NULL cũ gây lỗi INSERT
       await migrateTableIfIncompatible(
         db,
         "poll_votes",
@@ -677,7 +675,6 @@ export default {
         ].join(", ")
       );
 
-      // Đảm bảo tất cả các cột mới trên các bảng đều tồn tại
       await ensureColumn(db, "user_profiles", "id", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "user_profiles", "username", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "user_profiles", "dob", "TEXT NOT NULL DEFAULT ''");
@@ -1502,7 +1499,6 @@ export default {
         if (prof && (Number(prof.permanently_banned || 0) === 1 || Number(prof.deletion_scheduled_at || 0) > 0)) continue;
         if (aKey && (followSets.blockedKeys.has(aKey) || followSets.blockedByKeys.has(aKey))) continue;
 
-        // Bảo vệ bài viết nếu tác giả bật Khóa trang cá nhân (như Facebook)
         const resolvedKey = String(prof?.user_key || aKey).toLowerCase();
         if (!canViewLockedProfileContent(prof, resolvedKey, myKey, followSets)) continue;
 
@@ -2632,7 +2628,6 @@ export default {
       });
     }
 
-    // Bình chọn (Poll Vote) - sử dụng rowid & tự động sửa schema cũ
     const pollVoteMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/(?:poll[/-])?vote$/);
     if (pollVoteMatch && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
@@ -3048,7 +3043,6 @@ export default {
       return jsonOk({ ok: true, users });
     }
 
-    // Khóa / Mở khóa bảo vệ trang cá nhân (như Facebook)
     if (url.pathname === "/api/users/me/profile-lock" && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
@@ -3359,7 +3353,6 @@ export default {
 
       return jsonOk({ ok: true, user: userObj, posts, likedPosts });
     }
-
     // ==================== 11. NOTIFICATIONS ====================
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       const currentUser = await getCurrentUser();
@@ -3761,7 +3754,6 @@ export default {
       return jsonOk({ ok: true });
     }
 
-    // Poll realtime sử dụng 100% mốc thời gian Server (khắc phục lỗi lệch đồng hồ PC)
     if (url.pathname === "/api/realtime/poll" && request.method === "GET") {
       const sessionRaw = await readSignedCookie("nsdn_session");
       const currentUser = await getCurrentUser();
@@ -4331,7 +4323,6 @@ export default {
       return jsonOk({ ok: true, unlocked: true });
     }
 
-    // Xóa vĩnh viễn tài khoản người dùng ngay tức khắc (CHỈ 2 Quản trị viên mẹ)
     const adminDeleteUserMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+?)(?:\/delete)?$/);
     if (
       adminDeleteUserMatch &&
@@ -4646,6 +4637,7 @@ export default {
       await safeRun(env.DB, `UPDATE reports SET status = 'resolved' WHERE id = ?1`, [reportId]);
       return jsonOk({ ok: true });
     }
+
     // ==================== 16.5. PWA (CỘNG ĐỒNG NSĐN - MOBILE & PC) ====================
     if ((url.pathname === "/manifest.json" || url.pathname === "/manifest.webmanifest") && request.method === "GET") {
       const manifest = {
@@ -4656,8 +4648,8 @@ export default {
         start_url: "/",
         scope: "/",
         display: "standalone",
-        background_color: "#ffffff",
-        theme_color: "#0f172a",
+        background_color: "#F4F7F6",
+        theme_color: "#059669",
         icons: [
           {
             src: "/icon-192.png",
@@ -4685,6 +4677,132 @@ export default {
           headers: {
             "Content-Type": "application/manifest+json; charset=utf-8",
             "Cache-Control": "public, max-age=3600"
+          }
+        })
+      );
+    }
+
+    if ((url.pathname === "/icon-192.png" || url.pathname === "/icon-512.png") && request.method === "GET") {
+      if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+        const existingIcon = await env.ASSETS.fetch(request);
+        if (existingIcon.status === 200) return withCors(existingIcon);
+      }
+
+      const size = url.pathname === "/icon-512.png" ? 512 : 192;
+      const rowStride = 1 + size * 3;
+      const raw = new Uint8Array(size * rowStride);
+      const rCorner = size * 0.22;
+
+      for (let y = 0; y < size; y++) {
+        const rowOffset = y * rowStride;
+        raw[rowOffset] = 0;
+        for (let x = 0; x < size; x++) {
+          const t = (x + y) / (2 * size);
+          let r = Math.round(16 + (5 - 16) * t);
+          let g = Math.round(185 + (150 - 185) * t);
+          let b = Math.round(129 + (105 - 129) * t);
+
+          if (x + y > size * 1.45) {
+            const o = Math.min(1, (x + y - size * 1.45) / (size * 0.55));
+            r = Math.round(r + (249 - r) * o * 0.75);
+            g = Math.round(g + (115 - g) * o * 0.75);
+            b = Math.round(b + (22 - b) * o * 0.75);
+          }
+
+          const nx = x / size;
+          const ny = y / size;
+          const inWave =
+            (nx >= 0.24 && nx <= 0.31 && ny >= 0.42 && ny <= 0.58) ||
+            (nx >= 0.38 && nx <= 0.45 && ny >= 0.28 && ny <= 0.72) ||
+            (nx >= 0.52 && nx <= 0.59 && ny >= 0.35 && ny <= 0.65) ||
+            (nx >= 0.66 && nx <= 0.73 && ny >= 0.22 && ny <= 0.78);
+
+          if (inWave) {
+            r = 255; g = 255; b = 255;
+          }
+
+          const dx = x < rCorner ? rCorner - x : x > size - 1 - rCorner ? x - (size - 1 - rCorner) : 0;
+          const dy = y < rCorner ? rCorner - y : y > size - 1 - rCorner ? y - (size - 1 - rCorner) : 0;
+          if (dx > 0 && dy > 0 && dx * dx + dy * dy > rCorner * rCorner) {
+            r = 244; g = 247; b = 246;
+          }
+
+          const p = rowOffset + 1 + x * 3;
+          raw[p] = r;
+          raw[p + 1] = g;
+          raw[p + 2] = b;
+        }
+      }
+
+      const crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[n] = c >>> 0;
+      }
+      const crc32 = (buf) => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const makeChunk = (type, data) => {
+        const out = new Uint8Array(12 + data.length);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, data.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+        out.set(data, 8);
+        dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+        return out;
+      };
+
+      const maxBlock = 65535;
+      const blocks = Math.ceil(raw.length / maxBlock);
+      const zlib = new Uint8Array(2 + raw.length + blocks * 5 + 4);
+      zlib[0] = 0x78;
+      zlib[1] = 0x01;
+      let zPos = 2;
+      let s1 = 1, s2 = 0;
+      for (let i = 0; i < raw.length; i++) {
+        s1 = (s1 + raw[i]) % 65521;
+        s2 = (s2 + s1) % 65521;
+      }
+      for (let off = 0; off < raw.length; off += maxBlock) {
+        const len = Math.min(maxBlock, raw.length - off);
+        const isLast = off + len >= raw.length ? 1 : 0;
+        zlib[zPos++] = isLast;
+        zlib[zPos++] = len & 0xff;
+        zlib[zPos++] = (len >> 8) & 0xff;
+        const nlen = (~len) & 0xffff;
+        zlib[zPos++] = nlen & 0xff;
+        zlib[zPos++] = (nlen >> 8) & 0xff;
+        zlib.set(raw.subarray(off, off + len), zPos);
+        zPos += len;
+      }
+      new DataView(zlib.buffer).setUint32(zPos, ((s2 << 16) | s1) >>> 0, false);
+
+      const ihdr = new Uint8Array(13);
+      const idv = new DataView(ihdr.buffer);
+      idv.setUint32(0, size, false);
+      idv.setUint32(4, size, false);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+
+      const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const c1 = makeChunk("IHDR", ihdr);
+      const c2 = makeChunk("IDAT", zlib);
+      const c3 = makeChunk("IEND", new Uint8Array(0));
+      const png = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+      png.set(sig, 0);
+      png.set(c1, sig.length);
+      png.set(c2, sig.length + c1.length);
+      png.set(c3, sig.length + c1.length + c2.length);
+
+      return withCors(
+        new Response(png, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400"
           }
         })
       );
@@ -4777,7 +4895,7 @@ self.addEventListener("fetch", (event) => {
     if (url.pathname === "/api/pwa-install.js" && request.method === "GET") {
       const pwaClientJs = `
 (function () {
-  var deferredPrompt = null;
+  var deferredPrompt = window.__nsdnDeferredPrompt || null;
 
   function isInstalled() {
     return (
@@ -4803,19 +4921,19 @@ self.addEventListener("fetch", (event) => {
   }
 
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
-    });
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
   }
 
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault();
     deferredPrompt = e;
+    window.__nsdnDeferredPrompt = e;
     notifyUI();
   });
 
   window.addEventListener("appinstalled", function () {
     deferredPrompt = null;
+    window.__nsdnDeferredPrompt = null;
     notifyUI();
     if (typeof window.showToast === "function") {
       window.showToast("Đã cài đặt ứng dụng Cộng Đồng NSĐN!", "success");
@@ -4834,6 +4952,7 @@ self.addEventListener("fetch", (event) => {
         deferredPrompt.prompt();
         var choice = await deferredPrompt.userChoice;
         deferredPrompt = null;
+        window.__nsdnDeferredPrompt = null;
         notifyUI();
         return { status: choice && choice.outcome ? choice.outcome : "dismissed" };
       }
