@@ -2678,82 +2678,11 @@
         function openLightbox(src) { document.getElementById('lightbox-img').src = src; const lb = document.getElementById('lightbox-modal'); lb.classList.remove('hidden'); lb.classList.add('flex'); }
         function closeLightbox() { const lb = document.getElementById('lightbox-modal'); lb.classList.add('hidden'); lb.classList.remove('flex'); }
         function openLegalModal(type) {
-            const TERMS_HTML = `
-          <div class="space-y-4 text-sm leading-relaxed text-slate-700">
-            <p class="text-xs text-slate-500"><strong>Cập nhật lần cuối:</strong> Tháng 12 năm 2026 &nbsp;|&nbsp; <strong>Nền tảng:</strong> Nhịp sống Đồng Nai</p>
-            <p>Chào mừng bạn đến với <strong>Nhịp sống Đồng Nai</strong> – nền tảng mạng xã hội kết nối cộng đồng trẻ tại Biên Hòa, Long Khánh và các khu vực thuộc tỉnh Đồng Nai. Khi tiếp tục đăng nhập hoặc sử dụng bất kỳ tính năng nào trên hệ thống, bạn xác nhận đã đọc kỹ, hiểu rõ và cam kết tuân thủ toàn bộ điều khoản dưới đây.</p>
-
-            <h4 class="font-bold text-base text-slate-900">1. Điều kiện tham gia, định danh &amp; thiết lập hồ sơ</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Độ tuổi hợp lệ:</strong> Thành viên tham gia phải có độ tuổi từ <strong>6 đến 120 tuổi</strong>, tính theo ngày tháng năm sinh khai báo khi thiết lập hồ sơ ban đầu. Hồ sơ không đáp ứng điều kiện độ tuổi hợp lệ có thể bị từ chối hoặc tạm ngưng kích hoạt.</li>
-              <li><strong>Đăng nhập qua tài khoản Google thật:</strong> Hệ thống yêu cầu xác thực qua tài khoản Google để hạn chế tài khoản ảo và nâng cao độ tin cậy của cộng đồng. Mỗi tài khoản Google gắn với một hồ sơ trên nền tảng.</li>
-              <li><strong>Quy tắc đặt @username:</strong> Tên định danh (<code>@username</code>) dài từ <strong>3 đến 24 ký tự</strong>, chỉ gồm chữ thường không dấu (<code>a-z</code>), chữ số (<code>0-9</code>) và dấu gạch dưới (<code>_</code>), không trùng lặp với thành viên khác và không sử dụng các từ khóa dành riêng cho hệ thống (như <code>admin</code>, <code>root</code>, <code>system</code>, <code>support</code>...).</li>
-              <li><strong>Mã giới thiệu &amp; phân hạng tài khoản:</strong> Người dùng có thể nhập mã giới thiệu (không bắt buộc) ở bước tạo hồ sơ. Mã hợp lệ sẽ hiển thị thông tin người giới thiệu, phân hạng tài khoản (<em>Tài khoản Thường</em> hoặc <em>Tài khoản Cao cấp</em>) và các đặc quyền kèm theo do Quản trị viên quy định.</li>
-              <li><strong>Trách nhiệm cập nhật thông tin:</strong> Bạn chịu trách nhiệm về tính chính xác của tên hiển thị, ngày sinh, tiểu sử và ảnh đại diện do mình cung cấp hoặc cập nhật.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">2. Quy tắc ứng xử &amp; các hành vi/nội dung bị nghiêm cấm</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Xúc phạm, quấy rối &amp; ngôn từ thù ghét:</strong> Nghiêm cấm chửi thề, lăng mạ, miệt thị, đe dọa, bôi nhọ danh dự, nhân phẩm hoặc kích động thù ghét nhắm vào cá nhân hay tổ chức khác trong bài viết, bình luận, tên hiển thị hoặc tin nhắn.</li>
-              <li><strong>Nội dung đồi trụy, phản cảm (18+ / NSFW):</strong> Nghiêm cấm tuyệt đối việc đăng tải hoặc gửi ảnh đại diện, ảnh bài viết, ảnh bình luận hoặc ảnh tin nhắn có tính chất khiêu dâm, khỏa thân, kích dục hoặc dung tục.</li>
-              <li><strong>Hành vi spam &amp; thao túng tương tác:</strong> Nghiêm cấm gửi nội dung dồn dập (từ <strong>4 lần trở lên trong vòng 25 giây</strong>), lặp lại nội dung giống hệt nhau nhiều lần trong thời gian ngắn (từ <strong>2 lần trở lên trong vòng 4 phút</strong>), hoặc dùng công cụ tự động gây nhiễu bảng tin, bình luận và hộp thư.</li>
-              <li><strong>Thông tin sai sự thật, lừa đảo &amp; quảng cáo trái phép:</strong> Nghiêm cấm phát tán tin giả gây hoang mang, giả mạo danh tính, lừa đảo chiếm đoạt tài sản/thông tin, hoặc đăng tải quảng cáo rác, đường dẫn độc hại/không phù hợp.</li>
-              <li><strong>Xâm phạm bản quyền &amp; quyền riêng tư người khác:</strong> Không đăng tải hình ảnh, thông tin cá nhân nhạy cảm hoặc nội dung thuộc quyền sở hữu của người khác khi chưa được phép.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">3. Cơ chế kiểm duyệt tự động, xử phạt &amp; quét dọn hệ thống</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Xử phạt vi phạm spam theo bậc lũy tiến:</strong> Hệ thống ghi nhận vi phạm spam và áp dụng tạm khóa tăng dần: vi phạm lần 1 khóa <strong>5 phút</strong>; lần 2 khóa <strong>15 phút</strong> (tích lũy 20 phút); lần 3 khóa <strong>45 phút</strong> (tích lũy 65 phút); lần 4 khóa <strong>135 phút</strong> (tích lũy 200 phút). Nếu tổng thời gian phạt spam cộng dồn <strong>vượt quá 180 phút</strong>, tài khoản sẽ bị chuyển sang <strong>khóa vĩnh viễn</strong>.</li>
-              <li><strong>Xử phạt ngôn từ thô tục:</strong> Nội dung vi phạm bị chặn/xử lý và tài khoản có thể bị tạm khóa <strong>1 ngày (24 giờ)</strong> tùy theo mức độ ghi nhận của hệ thống.</li>
-              <li><strong>Xử phạt nội dung 18+ (NSFW):</strong> Hình ảnh vi phạm bị xóa vĩnh viễn khỏi hệ thống lưu trữ và tài khoản có thể bị tạm khóa trong <strong>5 tháng</strong>.</li>
-              <li><strong>Quét dọn định kỳ &amp; xử lý báo cáo:</strong> Hệ thống có thể chạy tác vụ quét định kỳ các nội dung gần nhất để xóa vĩnh viễn nội dung vi phạm cùng dữ liệu liên quan (như bình luận, lượt thích, bình chọn, tệp ảnh đính kèm). Đồng thời, Ban Quản Trị có thể ẩn bài viết vi phạm hoặc áp dụng khóa có thời hạn / khóa vĩnh viễn khi tiếp nhận báo cáo hợp lệ.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">4. Phân cấp quản trị &amp; quy trình kháng cự</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Vai trò Quản trị viên:</strong> <em>Quản trị viên mẹ</em> giữ quyền điều hành cấp cao nhất (quản lý hệ thống, tiếp nhận và giải quyết kháng cự, quản lý mã giới thiệu, bổ nhiệm/gỡ quyền Quản trị viên con, xóa vĩnh viễn tài khoản vi phạm nghiêm trọng). <em>Quản trị viên con</em> hỗ trợ kiểm duyệt nội dung, xử lý báo cáo vi phạm và khóa/mở khóa tài khoản theo thẩm quyền.</li>
-              <li><strong>Quyền gửi kháng cự:</strong> Khi tài khoản bị khóa tạm thời hoặc khóa vĩnh viễn, người dùng vẫn có thể sử dụng kênh <strong>Kháng cự</strong> trên màn hình khóa để gửi tin nhắn trao đổi trực tiếp với Quản trị viên mẹ, trình bày hoàn cảnh hoặc khiếu nại nếu cho rằng có nhầm lẫn.</li>
-              <li><strong>Quyết định cuối cùng:</strong> Việc mở khóa sớm, giữ nguyên thời hạn hoặc duy trì khóa vĩnh viễn thuộc thẩm quyền xem xét của Quản trị viên sau khi đánh giá mức độ vi phạm và lịch sử hoạt động của tài khoản.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">5. Kết nối bạn bè, nhắn tin &amp; bảo vệ trang cá nhân</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Yêu cầu theo dõi &amp; nhắn tin trực tiếp:</strong> Để trò chuyện riêng, người dùng cần gửi yêu cầu theo dõi và được đối phương chấp nhận. Khi chưa được chấp nhận hoặc khi một bên chặn/hủy kết nối, kênh nhắn tin có thể bị hạn chế.</li>
-              <li><strong>Thu hồi tin nhắn &amp; bình luận:</strong> Người dùng có thể thu hồi tin nhắn hoặc bình luận của mình bất cứ lúc nào; chủ bài viết hoặc Quản trị viên cũng có quyền xóa/thu hồi bình luận trên bài viết để giữ gìn trật tự thảo luận.</li>
-              <li><strong>Chế độ khóa bảo vệ trang cá nhân:</strong> Khi bật khóa bảo vệ trang cá nhân, chỉ những người đã được bạn đồng ý theo dõi mới được xem đầy đủ bài viết, hình ảnh và thông tin chi tiết trên trang cá nhân của bạn.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">6. Chế độ chờ xóa tài khoản 5 ngày &amp; khôi phục</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Kích hoạt chế độ chờ xóa:</strong> Khi bạn chọn tự xóa tài khoản, tài khoản cùng các bài viết liên quan sẽ tạm ẩn khỏi cộng đồng ngay lập tức và bước vào giai đoạn chờ <strong>5 ngày</strong>.</li>
-              <li><strong>Khôi phục trước hạn:</strong> Nếu bạn đăng nhập lại bằng tài khoản Google trước khi hết thời hạn <strong>5 ngày</strong>, yêu cầu xóa sẽ được hủy và dữ liệu tài khoản được khôi phục nguyên vẹn.</li>
-              <li><strong>Xóa vĩnh viễn sau 5 ngày:</strong> Nếu hết <strong>5 ngày</strong> mà không có thao tác đăng nhập khôi phục, hệ thống sẽ xóa vĩnh viễn tài khoản và dữ liệu liên quan theo quy trình; thao tác này không thể hoàn tác.</li>
-            </ul>
-
-            <h4 class="font-bold text-base text-slate-900">7. Sở hữu nội dung, giới hạn trách nhiệm &amp; thay đổi điều khoản</h4>
-            <ul class="list-disc pl-5 space-y-1.5">
-              <li><strong>Nội dung do người dùng đăng tải:</strong> Bạn giữ quyền đối với nội dung do chính mình tạo ra, đồng thời cấp cho nền tảng quyền hiển thị, lưu trữ, phân phối và xử lý kỹ thuật cần thiết để vận hành dịch vụ trên <strong>Nhịp sống Đồng Nai</strong>.</li>
-              <li><strong>Tính liên tục của dịch vụ:</strong> Nền tảng nỗ lực duy trì hoạt động ổn định nhưng không đảm bảo dịch vụ không bao giờ gián đoạn do bảo trì, nâng cấp kỹ thuật, sự cố mạng hoặc yếu tố bất khả kháng.</li>
-              <li><strong>Cập nhật điều khoản:</strong> Điều khoản sử dụng có thể được cập nhật theo thời gian để phù hợp với tính năng mới và quy định vận hành. Việc bạn tiếp tục sử dụng nền tảng sau khi điều khoản được cập nhật đồng nghĩa với việc bạn chấp nhận bản sửa đổi mới.</li>
-            </ul>
-          </div>
-        `;
-
-        function openLegalModal(type) {
-            const titleEl = document.getElementById('legal-modal-title');
-            const bodyEl = document.getElementById('legal-modal-body');
-            if (type === 'terms') {
-                titleEl.textContent = 'Điều khoản sử dụng — Nhịp sống Đồng Nai';
-                bodyEl.className = 'text-sm text-slate-600 space-y-3 max-h-[70vh] overflow-y-auto pr-1 leading-relaxed';
-                bodyEl.innerHTML = TERMS_HTML;
-            } else {
-                titleEl.textContent = 'Chính sách bảo mật';
-                bodyEl.className = 'text-sm text-slate-600 space-y-3 max-h-80 overflow-y-auto leading-relaxed';
-                bodyEl.innerHTML = '<p><strong>1. Xác thực Google OAuth 2.0:</strong> Chúng tôi chỉ lưu mã định danh Google, email, tên, ngày sinh và ảnh đại diện để xác thực danh tính thật.</p><p><strong>2. Bảo mật:</strong> Mọi phiên đăng nhập và API đều được bảo vệ bằng Cookie HttpOnly.</p>';
-            }
-            const m = document.getElementById('legal-modal');
-            m.classList.remove('hidden');
-            m.classList.add('flex');
+            document.getElementById('legal-modal-title').textContent = type === 'terms' ? 'Điều khoản sử dụng' : 'Chính sách bảo mật';
+            document.getElementById('legal-modal-body').innerHTML = type === 'terms'
+                ? '<p><strong>1. Cộng đồng văn minh:</strong> Nhịp sống Đồng Nai là không gian kết nối tích cực, nghiêm cấm spam, tin giả và ngôn từ thù ghét.</p><p><strong>2. Kiểm duyệt:</strong> Ban Quản Trị có quyền ẩn bài viết vi phạm hoặc khóa tài khoản spam.</p>'
+                : '<p><strong>1. Xác thực Google OAuth 2.0:</strong> Chúng tôi chỉ lưu mã định danh Google, email, tên, ngày sinh và ảnh đại diện để xác thực danh tính thật.</p><p><strong>2. Bảo mật:</strong> Mọi phiên đăng nhập và API đều được bảo vệ bằng Cookie HttpOnly.</p>';
+            const m = document.getElementById('legal-modal'); m.classList.remove('hidden'); m.classList.add('flex');
         }
         function closeLegalModal() { const m = document.getElementById('legal-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
         function showToast(msg, type = 'info') {
