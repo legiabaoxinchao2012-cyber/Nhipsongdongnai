@@ -4646,6 +4646,220 @@ export default {
       await safeRun(env.DB, `UPDATE reports SET status = 'resolved' WHERE id = ?1`, [reportId]);
       return jsonOk({ ok: true });
     }
+    // ==================== 16.5. PWA (CỘNG ĐỒNG NSĐN - MOBILE & PC) ====================
+    if ((url.pathname === "/manifest.json" || url.pathname === "/manifest.webmanifest") && request.method === "GET") {
+      const manifest = {
+        id: "/",
+        name: "Cộng Đồng NSĐN",
+        short_name: "NSĐN",
+        description: "Mạng xã hội Cộng Đồng NSĐN",
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        background_color: "#ffffff",
+        theme_color: "#0f172a",
+        icons: [
+          {
+            src: "/icon-192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any"
+          },
+          {
+            src: "/icon-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any"
+          },
+          {
+            src: "/icon-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable"
+          }
+        ]
+      };
+      return withCors(
+        new Response(JSON.stringify(manifest, null, 2), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/manifest+json; charset=utf-8",
+            "Cache-Control": "public, max-age=3600"
+          }
+        })
+      );
+    }
+
+    if (url.pathname === "/sw.js" && request.method === "GET") {
+      const swCode = `
+const CACHE_NAME = "nsdn-pwa-v1";
+
+self.addEventListener("install", (event) => {
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  const reqUrl = new URL(req.url);
+  if (reqUrl.origin !== self.location.origin) return;
+
+  // Không can thiệp API, đăng nhập Google, SW hoặc Manifest
+  if (
+    reqUrl.pathname.startsWith("/api/") ||
+    reqUrl.pathname.startsWith("/auth/") ||
+    reqUrl.pathname === "/sw.js" ||
+    reqUrl.pathname === "/manifest.json" ||
+    reqUrl.pathname === "/manifest.webmanifest"
+  ) {
+    return;
+  }
+
+  // Với trang HTML (navigate): ưu tiên mạng để luôn mới nhất, mất mạng mới dùng bản lưu
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match("/");
+          if (cached) return cached;
+          return new Response(
+            "<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Cộng Đồng NSĐN - Ngoại tuyến</title><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Cộng Đồng NSĐN</h2><p>Bạn đang mất kết nối mạng. Vui lòng kiểm tra Wi-Fi / 4G rồi tải lại trang.</p></body></html>",
+            { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+          );
+        })
+    );
+    return;
+  }
+
+  // Các file tĩnh khác (ảnh icon, css, js): ưu tiên mạng, dự phòng cache
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === "basic") {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
+  );
+});
+      `.trim();
+
+      return withCors(
+        new Response(swCode, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/"
+          }
+        })
+      );
+    }
+
+    if (url.pathname === "/api/pwa-install.js" && request.method === "GET") {
+      const pwaClientJs = `
+(function () {
+  var deferredPrompt = null;
+
+  function isInstalled() {
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIOS() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || "") && !window.MSStream;
+  }
+
+  function notifyUI() {
+    window.dispatchEvent(
+      new CustomEvent("nsdn:pwa-state", {
+        detail: {
+          installed: isInstalled(),
+          canPrompt: Boolean(deferredPrompt),
+          isIOS: isIOS()
+        }
+      })
+    );
+  }
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    notifyUI();
+  });
+
+  window.addEventListener("appinstalled", function () {
+    deferredPrompt = null;
+    notifyUI();
+    if (typeof window.showToast === "function") {
+      window.showToast("Đã cài đặt ứng dụng Cộng Đồng NSĐN!", "success");
+    }
+  });
+
+  window.NSDN_PWA = {
+    isInstalled: isInstalled,
+    isIOS: isIOS,
+    canPrompt: function () {
+      return Boolean(deferredPrompt);
+    },
+    promptInstall: async function () {
+      if (isInstalled()) return { status: "already_installed" };
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        var choice = await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        notifyUI();
+        return { status: choice && choice.outcome ? choice.outcome : "dismissed" };
+      }
+      if (isIOS()) return { status: "ios_manual" };
+      return { status: "unsupported_or_manual" };
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", notifyUI);
+  } else {
+    notifyUI();
+  }
+})();
+      `.trim();
+
+      return withCors(
+        new Response(pwaClientJs, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "Cache-Control": "no-store"
+          }
+        })
+      );
+    }
 
     // ==================== 17. STATIC ASSETS + REALTIME INJECTION ====================
     if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
