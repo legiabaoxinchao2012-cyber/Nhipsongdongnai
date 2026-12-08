@@ -2,8 +2,18 @@
 <html lang="vi" class="scroll-smooth">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Nhịp sống Đồng Nai — Mạng xã hội kết nối người trẻ Đồng Nai</title>
+    <meta name="theme-color" content="#059669">
+    <meta name="application-name" content="Cộng Đồng NSĐN">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="NSĐN">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png">
+    <script src="/api/pwa-install.js" defer></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -129,6 +139,10 @@
                         </svg>
                         <i id="google-spinner" class="fa-solid fa-circle-notch fa-spin text-brand-600 hidden"></i>
                         <span id="google-btn-text">Tiếp tục với Google</span>
+                    </button>
+                    <button type="button" data-pwa-install-btn onclick="handlePwaInstallClick()" class="hidden w-full mt-3 py-3.5 px-5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 active:scale-[0.99] text-brand-700 font-bold text-sm border border-brand-200 transition-all items-center justify-center gap-2.5">
+                        <i class="fa-solid fa-download"></i>
+                        <span>Tải App Cộng Đồng NSĐN (Mobile &amp; PC)</span>
                     </button>
                     <div id="auth-error-banner" class="hidden mt-4 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold leading-relaxed"></div>
                     <div class="mt-6 pt-5 border-t border-slate-200/80 text-center">
@@ -271,6 +285,7 @@
                 <span class="font-display font-extrabold text-base text-slate-900">Nhịp sống Đồng Nai</span>
             </button>
             <div class="flex items-center gap-2">
+                <button type="button" data-pwa-install-btn onclick="handlePwaInstallClick()" title="Tải App Cộng Đồng NSĐN" class="hidden px-2.5 py-1.5 rounded-xl bg-emerald-50 text-brand-700 border border-brand-200 text-xs font-bold items-center gap-1"><i class="fa-solid fa-download"></i><span>Tải App</span></button>
                 <button id="mobile-admin-btn" onclick="navigateTo('/admin')" title="Quản trị & An toàn" class="hidden w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fa-solid fa-shield-halved text-sm"></i></button>
                 <button onclick="navigateTo('/saved')" title="Đã lưu" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-bookmark text-sm"></i></button>
                 <button onclick="openComposeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">+ Đăng bài</button>
@@ -303,6 +318,10 @@
 
                     <button onclick="openComposeModal()" class="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-brand-600 via-emerald-600 to-teal-600 hover:brightness-110 active:scale-[0.98] text-white font-bold text-sm shadow-lg shadow-brand-600/25 transition-all flex items-center justify-center gap-2">
                         <i class="fa-solid fa-plus"></i><span>Đăng bài mới</span>
+                    </button>
+
+                    <button type="button" data-pwa-install-btn onclick="handlePwaInstallClick()" class="hidden w-full py-3 px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-brand-700 border border-brand-200 font-bold text-sm transition-all items-center justify-center gap-2">
+                        <i class="fa-solid fa-download"></i><span>Tải App Cộng Đồng NSĐN</span>
                     </button>
                 </div>
 
@@ -506,6 +525,22 @@
                 <button onclick="closeLegalModal()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div id="legal-modal-body" class="text-sm text-slate-600 space-y-3 max-h-80 overflow-y-auto leading-relaxed"></div>
+        </div>
+    </div>
+
+    <div id="pwa-guide-modal" class="fixed inset-0 z-[75] hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-pop">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 class="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-mobile-screen-button text-brand-600"></i>
+                    <span>Cài đặt Cộng Đồng NSĐN</span>
+                </h3>
+                <button type="button" onclick="closePwaGuideModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="pwa-guide-body" class="text-sm text-slate-700 space-y-3 leading-relaxed"></div>
+            <button type="button" onclick="closePwaGuideModal()" class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow">Đã hiểu</button>
         </div>
     </div>
 
@@ -2694,6 +2729,64 @@
             setTimeout(() => el.remove(), 3400);
         }
 
+        function syncPwaButtons(detail) {
+            const pwa = window.NSDN_PWA;
+            const installed = detail ? Boolean(detail.installed) : (pwa ? pwa.isInstalled() : false);
+            document.querySelectorAll('[data-pwa-install-btn]').forEach(btn => {
+                btn.classList.toggle('hidden', installed);
+                btn.classList.toggle('flex', !installed);
+            });
+        }
+
+        async function handlePwaInstallClick() {
+            const pwa = window.NSDN_PWA;
+            if (!pwa) {
+                openPwaGuideModal('manual');
+                return;
+            }
+            const res = await pwa.promptInstall();
+            if (res.status === 'accepted') {
+                showToast('Đang cài đặt ứng dụng Cộng Đồng NSĐN...', 'success');
+            } else if (res.status === 'ios_manual') {
+                openPwaGuideModal('ios');
+            } else if (res.status === 'unsupported_or_manual') {
+                openPwaGuideModal('manual');
+            }
+        }
+
+        function openPwaGuideModal(mode) {
+            const body = document.getElementById('pwa-guide-body');
+            if (mode === 'ios') {
+                body.innerHTML = `
+                    <p class="text-xs text-slate-500">Trên iPhone / iPad (Safari), Apple yêu cầu thêm thủ công 3 bước rất nhanh:</p>
+                    <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm">
+                        <p><strong>Bước 1:</strong> Nhấn vào nút <strong>Chia sẻ</strong> <i class="fa-solid fa-arrow-up-from-bracket text-sky-600 mx-1"></i> ở thanh dưới (hoặc góc trên) của Safari.</p>
+                        <p><strong>Bước 2:</strong> Cuộn xuống và chọn <strong>"Thêm vào MH chính"</strong> (Add to Home Screen).</p>
+                        <p><strong>Bước 3:</strong> Nhấn <strong>"Thêm"</strong> (Add) ở góc trên phải là xong!</p>
+                    </div>
+                `;
+            } else {
+                body.innerHTML = `
+                    <p class="text-xs text-slate-500">Nếu trình duyệt chưa tự bật hộp thoại cài đặt, bạn có thể cài trực tiếp từ thanh trình duyệt:</p>
+                    <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm">
+                        <p><strong>• Trên máy tính (Chrome / Edge):</strong> Nhìn góc phải thanh địa chỉ web, bấm vào biểu tượng <strong>Cài đặt (màn hình có dấu mũi tên tải xuống)</strong> → chọn <strong>Cài đặt</strong>.</p>
+                        <p><strong>• Trên điện thoại Android:</strong> Bấm dấu <strong>3 chấm (⋮)</strong> góc trên phải → chọn <strong>"Cài đặt ứng dụng"</strong> hoặc <strong>"Thêm vào màn hình chính"</strong>.</p>
+                    </div>
+                `;
+            }
+            const m = document.getElementById('pwa-guide-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
+
+        function closePwaGuideModal() {
+            const m = document.getElementById('pwa-guide-modal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        window.addEventListener('nsdn:pwa-state', (e) => syncPwaButtons(e.detail));
+        window.addEventListener('DOMContentLoaded', () => syncPwaButtons());
         window.addEventListener('DOMContentLoaded', bootstrapApp);
     </script>
 </body>
