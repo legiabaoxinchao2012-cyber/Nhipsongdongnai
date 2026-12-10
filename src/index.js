@@ -254,8 +254,15 @@ export default {
       return `${name}=${val}; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=${maxAgeSec}`;
     };
 
-    const buildSessionCookie = async (userObj) =>
-      buildCookieHeader("nsdn_session", await signCookieValue(userObj), 604800);
+    const buildSessionCookie = async (userObj) => {
+      const compactSession = {
+        id: String(userObj?.id || ""),
+        userKey: String(userObj?.userKey || userObj?.email || "").trim().toLowerCase(),
+        email: String(userObj?.email || userObj?.userKey || "").trim().toLowerCase(),
+        exp: Number(userObj?.exp || Date.now() + 7 * 86400000)
+      };
+      return buildCookieHeader("nsdn_session", await signCookieValue(compactSession), 604800);
+    };
 
     const buildOnboardingCookie = async (gpObj) =>
       buildCookieHeader("nsdn_onboarding", await signCookieValue(gpObj), 1800);
