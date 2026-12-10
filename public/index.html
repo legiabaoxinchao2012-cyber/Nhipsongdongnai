@@ -524,7 +524,7 @@
                 <h3 id="legal-modal-title" class="font-display font-bold text-lg text-slate-900">Điều khoản</h3>
                 <button onclick="closeLegalModal()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <div id="legal-modal-body" class="text-sm text-slate-600 space-y-3 max-h-80 overflow-y-auto leading-relaxed"></div>
+            <div id="legal-modal-body" class="text-sm text-slate-600 space-y-3 max-h-[70vh] pr-2 overflow-y-auto leading-relaxed"></div>
         </div>
     </div>
 
@@ -2713,12 +2713,185 @@
         function openLightbox(src) { document.getElementById('lightbox-img').src = src; const lb = document.getElementById('lightbox-modal'); lb.classList.remove('hidden'); lb.classList.add('flex'); }
         function closeLightbox() { const lb = document.getElementById('lightbox-modal'); lb.classList.add('hidden'); lb.classList.remove('flex'); }
         function openLegalModal(type) {
-            document.getElementById('legal-modal-title').textContent = type === 'terms' ? 'Điều khoản sử dụng' : 'Chính sách bảo mật';
-            document.getElementById('legal-modal-body').innerHTML = type === 'terms'
-                ? '<p><strong>1. Cộng đồng văn minh:</strong> Nhịp sống Đồng Nai là không gian kết nối tích cực, nghiêm cấm spam, tin giả và ngôn từ thù ghét.</p><p><strong>2. Kiểm duyệt:</strong> Ban Quản Trị có quyền ẩn bài viết vi phạm hoặc khóa tài khoản spam.</p>'
-                : '<p><strong>1. Xác thực Google OAuth 2.0:</strong> Chúng tôi chỉ lưu mã định danh Google, email, tên, ngày sinh và ảnh đại diện để xác thực danh tính thật.</p><p><strong>2. Bảo mật:</strong> Mọi phiên đăng nhập và API đều được bảo vệ bằng Cookie HttpOnly.</p>';
-            const m = document.getElementById('legal-modal'); m.classList.remove('hidden'); m.classList.add('flex');
-        }
+    document.getElementById('legal-modal-title').textContent =
+        type === 'terms'
+            ? 'Điều khoản sử dụng — Nhịp sống Đồng Nai'
+            : 'Chính sách bảo mật — Nhịp sống Đồng Nai';
+
+    const termsHtml = `
+        <p class="text-xs text-slate-400">Phiên bản 2026 • Áp dụng cho website và ứng dụng PWA Cộng Đồng NSĐN (Mobile &amp; PC).</p>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 1. Giới thiệu và Chấp thuận điều khoản</h4>
+            <p><strong>Nhịp sống Đồng Nai</strong> là mạng xã hội kết nối cộng đồng người trẻ tại Biên Hòa, Long Khánh và các huyện, thị thuộc tỉnh Đồng Nai nhằm chia sẻ khoảnh khắc, đánh giá địa điểm, ẩm thực, thảo luận chủ đề địa phương và kết bạn.</p>
+            <p class="mt-1">Khi bạn nhấn nút <em>"Tiếp tục với Google"</em>, hoàn tất bước thiết lập hồ sơ lần đầu hoặc cài đặt và sử dụng ứng dụng PWA Cộng Đồng NSĐN, bạn xác nhận đã đọc, hiểu và đồng ý chịu sự ràng buộc của toàn bộ Điều khoản sử dụng này.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 2. Tài khoản thành viên thật và Thiết lập hồ sơ</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><strong>Xác thực Google:</strong> Nền tảng chỉ cho phép đăng nhập thông qua tài khoản Google thật (OAuth 2.0) nhằm hạn chế tài khoản ảo, bot và hành vi lừa đảo.</li>
+                <li><strong>Thông tin định danh:</strong> Bạn tự chịu trách nhiệm về tính trung thực của Tên hiển thị, <strong>@username</strong> (3–24 ký tự viết liền không dấu), Ngày tháng năm sinh, Tiểu sử (Bio) và Ảnh đại diện tải lên.</li>
+                <li><strong>Không mạo danh:</strong> Nghiêm cấm sử dụng tên, ảnh đại diện hoặc @username gây nhầm lẫn với cá nhân khác, người nổi tiếng, cơ quan nhà nước hoặc Ban Quản Trị hệ thống.</li>
+                <li><strong>Bảo mật phiên truy cập:</strong> Bạn có trách nhiệm tự bảo vệ thiết bị và tài khoản Google của mình. Mọi hành động phát sinh từ phiên đăng nhập hợp lệ được xem là hành động của chính chủ tài khoản.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 3. Mã giới thiệu và Phân hạng tài khoản</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li>Trong quá trình thiết lập hồ sơ lần đầu, bạn có thể nhập <strong>Mã giới thiệu</strong> (không bắt buộc) do Quản trị viên Mẹ phát hành để ghi nhận người giới thiệu, phân loại tài khoản (Tài khoản Thường hoặc Tài khoản Cao cấp) và hưởng đặc quyền tương ứng.</li>
+                <li>Nghiêm cấm hành vi mua bán, trao đổi trái phép, giả mạo hoặc lợi dụng mã giới thiệu để trục lợi, phá hoại cộng đồng. Ban Quản Trị có quyền thu hồi mã hoặc điều chỉnh đặc quyền nếu phát hiện gian lận.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Tương tác cộng đồng</h4>
+            <p>Bạn hoàn toàn chịu trách nhiệm trước pháp luật và cộng đồng về mọi nội dung mình tạo ra, bao gồm: bài viết văn bản, hình ảnh (tối đa 4 ảnh/bài), bảng thăm dò ý kiến (Poll 2–4 lựa chọn), thẻ <strong>#hashtag</strong>, lượt nhắc tên <strong>@username</strong>, bình luận, trả lời bình luận và bài chia sẻ lại (Repost).</p>
+            <p class="mt-1 font-semibold text-slate-800">Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
+            <ul class="list-disc pl-5 space-y-1 mt-1">
+                <li><strong>Spam và Quảng cáo rác:</strong> Đăng lặp lại nội dung hàng loạt, rải link lừa đảo, cá độ, tín dụng đen, bán hàng đa cấp hoặc quảng cáo trái phép.</li>
+                <li><strong>Ngôn từ thù ghét và Xúc phạm:</strong> Kỳ thị vùng miền, tôn giáo, giới tính, ngoại hình; lăng mạ, bôi nhọ danh dự, nhân phẩm của thành viên khác.</li>
+                <li><strong>Thông tin sai sự thật:</strong> Bịa đặt tin giả gây hoang mang dư luận tại Đồng Nai, xuyên tạc sự kiện hoặc vu khống tổ chức, cá nhân.</li>
+                <li><strong>Quấy rối và Đe dọa:</strong> Nhắn tin, bình luận đeo bám, đe dọa, tống tiền hoặc phát tán thông tin riêng tư của người khác khi chưa được phép.</li>
+                <li><strong>Nội dung vi phạm pháp luật:</strong> Hình ảnh đồi trụy, bạo lực cực đoan, chất cấm, vũ khí hoặc xâm phạm bản quyền, an ninh quốc gia theo pháp luật Việt Nam.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 5. Quyền riêng tư bài viết, Kết nối theo dõi và Nhắn tin</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><strong>Chế độ hiển thị bài viết:</strong> Bạn có quyền chọn đăng bài ở chế độ <em>Công khai thành viên</em> hoặc <em>Chỉ người theo dõi</em>; đồng thời có thể ghim bài viết lên trang cá nhân, ghim bình luận, chỉnh sửa, xóa bài hoặc thu hồi bình luận của mình.</li>
+                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Khi kích hoạt tính năng này, chỉ những tài khoản đã được bạn đồng ý theo dõi mới có thể xem bài viết, hình ảnh và thông tin chi tiết trên trang cá nhân của bạn.</li>
+                <li><strong>Kết nối và Nhắn tin Realtime:</strong> Tính năng nhắn tin trực tiếp (văn bản, hình ảnh, biểu tượng cảm xúc) chỉ mở giữa hai thành viên đã gửi và đồng ý yêu cầu theo dõi nhau. Bạn có quyền thu hồi tin nhắn đã gửi hoặc sử dụng tính năng <strong>Chặn</strong> bất kỳ lúc nào để ngừng mọi tương tác.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 6. Quyền sở hữu trí tuệ</h4>
+            <p>Bạn giữ nguyên quyền sở hữu đối với hình ảnh và bài viết do mình sáng tác. Tuy nhiên, khi đăng tải ở chế độ công khai thành viên trên Nhịp sống Đồng Nai, bạn cấp cho nền tảng quyền lưu trữ, hiển thị, phân phối lại trong bảng tin, mục Khám phá và cho phép các thành viên khác tương tác (thích, bình luận, chia sẻ lại, lưu bài) theo đúng thiết lập hiển thị bạn đã chọn.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 7. Báo cáo vi phạm, Kiểm duyệt và Xử lý tài khoản</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li>Thành viên được khuyến khích sử dụng nút <strong>Báo cáo vi phạm</strong> (Spam, Ngôn từ thù ghét, Tin sai sự thật, Quấy rối) để thông báo cho Ban Quản Trị.</li>
+                <li>Quản trị viên (bao gồm Quản trị viên Mẹ và Quản trị viên Con được ủy quyền) có quyền xem xét báo cáo, ẩn hoặc xóa bài viết vi phạm mà không cần báo trước.</li>
+                <li>Tùy mức độ vi phạm, Ban Quản Trị có thể <strong>Khóa tài khoản có thời hạn</strong> (theo phút, giờ, ngày hoặc tháng) hoặc <strong>Khóa vĩnh viễn</strong> kèm lý do rõ ràng. Trong thời gian bị khóa, bài viết của tài khoản sẽ bị ẩn khỏi cộng đồng và quyền truy cập bị tạm ngưng.</li>
+                <li>Đối với hành vi vi phạm đặc biệt nghiêm trọng, Quản trị viên Mẹ có quyền xóa vĩnh viễn tài khoản và toàn bộ dữ liệu liên quan khỏi hệ thống.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 8. Cơ chế Kháng cự trực tuyến</h4>
+            <p>Nếu cho rằng tài khoản của mình bị khóa nhầm hoặc muốn giải trình khắc phục, khi đăng nhập vào màn hình thông báo khóa, bạn có thể nhấn nút <strong>Kháng cự (Chat với QTV)</strong> để trao đổi trực tiếp với Quản trị viên Mẹ. Mọi quyết định cuối cùng về việc mở khóa hoặc giữ nguyên hình phạt thuộc về Quản trị viên Mẹ dựa trên mức độ thành khẩn và bằng chứng thực tế.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 9. Tự xóa tài khoản và Thời gian chờ 5 ngày</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li>Bạn có toàn quyền yêu cầu tự xóa tài khoản tại Trang cá nhân (ngoại trừ tài khoản Quản trị viên Mẹ được bảo vệ vận hành hệ thống).</li>
+                <li>Khi xác nhận xóa, tài khoản và toàn bộ bài viết của bạn được đưa vào trạng thái <strong>chờ xóa trong 5 ngày</strong> và tạm ẩn ngay lập tức khỏi cộng đồng.</li>
+                <li>Nếu bạn đổi ý và đăng nhập lại bằng đúng tài khoản Google trong vòng 5 ngày, yêu cầu xóa sẽ tự động bị hủy và dữ liệu được khôi phục nguyên vẹn. Sau đủ 5 ngày không có lượt đăng nhập lại, hệ thống sẽ xóa vĩnh viễn toàn bộ dữ liệu và không thể khôi phục.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 10. Giới hạn trách nhiệm và Thay đổi điều khoản</h4>
+            <p>Nhịp sống Đồng Nai là nền tảng trung gian kết nối cộng đồng; chúng tôi không bảo đảm tính chính xác tuyệt đối của mọi thông tin, đánh giá quán ăn hoặc giao dịch tự phát giữa các thành viên. Ban Quản Trị có quyền cập nhật Điều khoản sử dụng theo sự phát triển của nền tảng và sẽ công bố phiên bản mới ngay tại cổng đăng nhập.</p>
+        </div>
+    `;
+
+    const privacyHtml = `
+        <p class="text-xs text-slate-400">Phiên bản 2026 • Minh bạch về thu thập, sử dụng và bảo vệ dữ liệu trên Nhịp sống Đồng Nai.</p>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">1. Phạm vi và Nguyên tắc bảo mật</h4>
+            <p>Chính sách bảo mật này giải thích cách <strong>Nhịp sống Đồng Nai</strong> (và ứng dụng PWA Cộng Đồng NSĐN) thu thập, lưu trữ, xử lý và bảo vệ thông tin cá nhân của bạn. Chúng tôi cam kết chỉ thu thập những dữ liệu thực sự cần thiết để vận hành mạng xã hội an toàn, minh bạch và nói không với việc bán dữ liệu người dùng.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">2. Các loại dữ liệu chúng tôi thu thập</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><strong>Dữ liệu xác thực từ Google OAuth 2.0:</strong> Mã định danh Google, địa chỉ Gmail, họ tên và ảnh đại diện mặc định từ hồ sơ Google của bạn. Hệ thống tuyệt đối <strong>không</strong> truy cập hay lưu trữ mật khẩu tài khoản Google của bạn.</li>
+                <li><strong>Dữ liệu hồ sơ bạn tự cung cấp:</strong> Tên hiển thị, tên người dùng duy nhất (<strong>@username</strong>), ngày tháng năm sinh, tiểu sử (Bio), ảnh đại diện tải lên và mã giới thiệu (nếu bạn nhập khi đăng ký).</li>
+                <li><strong>Dữ liệu nội dung và tương tác:</strong> Nội dung bài viết, hình ảnh tải lên máy chủ, câu hỏi và lựa chọn bình chọn (Poll), phiếu bầu chọn, bình luận, lượt thích, chia sẻ lại (Repost), bài viết đã lưu và bài viết/bình luận được ghim.</li>
+                <li><strong>Dữ liệu kết nối và nhắn tin Realtime:</strong> Danh sách người theo dõi, yêu cầu theo dõi đang chờ duyệt, danh sách tài khoản đã chặn, nội dung tin nhắn văn bản/hình ảnh, thời gian gửi/thu hồi, trạng thái trực tuyến (Online/Ngoại tuyến), trạng thái đang nhập và đã xem.</li>
+                <li><strong>Dữ liệu an toàn và kiểm duyệt:</strong> Nội dung đơn báo cáo vi phạm, lý do và thời hạn khóa tài khoản, lịch sử xử lý của Quản trị viên và nội dung trao đổi trong mục Kháng cự.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">3. Mục đích sử dụng dữ liệu</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><strong>Xác thực và Cá nhân hóa:</strong> Duy trì phiên đăng nhập an toàn, hiển thị trang cá nhân, phân hạng đặc quyền từ mã giới thiệu và gợi ý thành viên/chủ đề phù hợp.</li>
+                <li><strong>Vận hành tương tác thời gian thực:</strong> Gửi thông báo tức thì khi có lượt thích, bình luận, nhắc tên, yêu cầu theo dõi mới hoặc tin nhắn mới qua kết nối Realtime.</li>
+                <li><strong>Bảo vệ an toàn cộng đồng:</strong> Phát hiện spam, xử lý báo cáo vi phạm, thực thi lệnh khóa/mở khóa tài khoản và tiếp nhận giải quyết kháng cự.</li>
+                <li><strong>Cải thiện hiệu năng hệ thống:</strong> Tối ưu hóa tốc độ tải bảng tin, tìm kiếm thành viên, #hashtag và trải nghiệm cài đặt PWA trên điện thoại, máy tính.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">4. Công cụ tự kiểm soát quyền riêng tư của bạn</h4>
+            <p>Nền tảng cung cấp cho bạn quyền chủ động kiểm soát phạm vi hiển thị thông tin:</p>
+            <ul class="list-disc pl-5 space-y-1 mt-1">
+                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Ẩn toàn bộ bài viết, hình ảnh, lượt thích và thông tin chi tiết (như ngày sinh, tiểu sử) khỏi người lạ; chỉ hiển thị với người đã được bạn đồng ý theo dõi.</li>
+                <li><strong>Giới hạn đối tượng đọc bài:</strong> Chọn chế độ <em>Công khai thành viên</em> hoặc <em>Chỉ người theo dõi</em> cho từng bài viết.</li>
+                <li><strong>Kiểm soát kết nối và hội thoại:</strong> Chấp nhận hoặc từ chối yêu cầu theo dõi; chặn/bỏ chặn người dùng; thu hồi bình luận hoặc thu hồi tin nhắn đã gửi bất kỳ lúc nào.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">5. Biện pháp bảo vệ và An toàn kỹ thuật</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><strong>Cookie HttpOnly:</strong> Phiên đăng nhập và mọi yêu cầu tới API máy chủ đều được xác thực qua Cookie <code>HttpOnly</code>, giúp ngăn chặn mã độc phía trình duyệt đọc trộm thông tin phiên.</li>
+                <li><strong>Phân quyền quản trị nghiêm ngặt:</strong> Dữ liệu nhạy cảm như quản lý tài khoản, mã giới thiệu và xử lý kháng cự được tách biệt phân quyền rõ ràng, chỉ Quản trị viên có thẩm quyền mới được phép thao tác.</li>
+                <li><strong>Kiểm tra quyền trước khi trả dữ liệu:</strong> Máy chủ luôn xác minh quan hệ theo dõi, trạng thái chặn và trạng thái khóa tài khoản trước khi hiển thị bài viết hoặc cho phép nhắn tin.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">6. Chia sẻ và Tiết lộ thông tin</h4>
+            <p>Chúng tôi <strong>không</strong> bán, cho thuê hoặc chia sẻ địa chỉ Gmail và dữ liệu cá nhân của bạn cho bất kỳ bên thứ ba nào vì mục đích quảng cáo hay thương mại. Thông tin chỉ có thể được cung cấp trong các trường hợp bắt buộc sau:</p>
+            <ul class="list-disc pl-5 space-y-1 mt-1">
+                <li>Có yêu cầu hợp pháp bằng văn bản từ cơ quan nhà nước có thẩm quyền theo quy định của pháp luật Việt Nam.</li>
+                <li>Cần thiết để điều tra, ngăn chặn các hành vi tấn công mạng, gian lận hoặc đe dọa nghiêm trọng tới an toàn của thành viên khác.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">7. Thời gian lưu trữ và Cơ chế xóa dữ liệu</h4>
+            <ul class="list-disc pl-5 space-y-1">
+                <li>Dữ liệu tài khoản được lưu trữ trong suốt thời gian bạn tham gia sử dụng nền tảng.</li>
+                <li>Khi bạn chủ động nhấn <strong>Xóa TK</strong>, toàn bộ hồ sơ và bài viết sẽ bị tạm ẩn trong <strong>5 ngày</strong> chờ xác nhận. Nếu không có lượt đăng nhập khôi phục nào trong 5 ngày, máy chủ sẽ xóa vĩnh viễn dữ liệu của bạn.</li>
+                <li>Đối với tài khoản vi phạm bị Quản trị viên Mẹ xóa vĩnh viễn, dữ liệu liên quan sẽ bị gỡ bỏ ngay lập tức khỏi hệ thống.</li>
+            </ul>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">8. Quyền của người dùng đối với dữ liệu cá nhân</h4>
+            <p>Bạn có quyền truy cập và xem lại hồ sơ của mình; chỉnh sửa tên hiển thị, ngày sinh, tiểu sử và ảnh đại diện bất cứ lúc nào trong mục <strong>Chỉnh sửa trang cá nhân</strong>; tải lại hoặc xóa bài viết, tin nhắn do mình tạo và rút lại sự đồng ý xử lý dữ liệu thông qua việc xóa tài khoản.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">9. Ứng dụng PWA và Bộ nhớ cục bộ</h4>
+            <p>Khi bạn chọn <em>"Tải App Cộng Đồng NSĐN"</em> (Progressive Web App), trình duyệt có thể lưu bộ nhớ đệm giao diện (manifest và biểu tượng) trên thiết bị để ứng dụng khởi chạy mượt mà hơn. Mọi dữ liệu cá nhân và tin nhắn vẫn được đồng bộ trực tiếp với máy chủ qua phiên xác thực an toàn.</p>
+        </div>
+
+        <div>
+            <h4 class="font-bold text-slate-900 mb-1">10. Cập nhật chính sách và Liên hệ</h4>
+            <p>Chính sách bảo mật này có thể được điều chỉnh để phù hợp với tính năng mới hoặc yêu cầu pháp lý. Nếu có thắc mắc về quyền riêng tư hoặc cần hỗ trợ xử lý dữ liệu, bạn vui lòng liên hệ Ban Quản Trị trực tiếp trên hệ thống hoặc qua kênh hỗ trợ chính thức của <strong>Nhịp sống Đồng Nai</strong>.</p>
+        </div>
+    `;
+
+    const bodyEl = document.getElementById('legal-modal-body');
+    bodyEl.innerHTML = type === 'terms' ? termsHtml : privacyHtml;
+    bodyEl.scrollTop = 0;
+
+    const m = document.getElementById('legal-modal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+}
         function closeLegalModal() { const m = document.getElementById('legal-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
         function showToast(msg, type = 'info') {
             const container = document.getElementById('toast-container');
