@@ -1,3 +1,105 @@
+const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+const sanitizeDangerousText = (raw) => {
+  return String(raw || "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, "")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .replace(/([\u0300-\u036f\u1AB0-\u1AFF\u1DC0-\u1DFF]){3,}/g, "$1$1")
+    .trim();
+};
+
+const normalizeForModeration = (raw) => {
+  const cleaned = sanitizeDangerousText(raw).normalize("NFKC").toLowerCase();
+  const charMap = {
+    "0": "o", "1": "i", "!": "i", "|": "i", "3": "e", "4": "a", "@": "a",
+    "5": "s", "$": "s", "7": "t", "9": "g",
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "і": "i"
+  };
+  const mapped = cleaned.replace(/./g, (ch) => charMap[ch] || ch);
+  const noAccent = mapped.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  const spaced = noAccent.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const compact = noAccent.replace(/[^a-z0-9]/g, "");
+  return { raw: cleaned, spaced, compact };
+};
+
+const containsProfanityStrict = (rawText) => {
+  const { raw, spaced, compact } = normalizeForModeration(rawText);
+  if (!raw) return false;
+  const profanityRawRx =
+    /\b(dm|dmm|dcm|đm|đmm|đcm|vcl|vl|vkl|clmm|cl|cc|đéo|đĩ|điếm|lồn|cặc|buồi|chó đẻ|súc vật|óc chó|ngu si|khốn nạn|nứng|dâm dục|thủ dâm|khiêu dâm|khỏa thân|chịch|xoạc|gạ tình|ảnh nóng|clip nóng|chat sex|show hàng)\b/i;
+  const profanitySpacedRx =
+    /\b(dm|dmm|dcm|vcl|vkl|clmm|deo|lon|cac|buoi|cho de|suc vat|oc cho|ngu si|khon nan|nung|dam duc|thu dam|khieu dam|khoa than|chich|xoac|ga tinh|anh nong|clip nong|chat sex|show hang|dit|du ma|vai l|vai c|con di|thang khon|tu tu|nhay lau|rach tay|cat tay|giet chet)\b/i;
+  const obfuscatedCompactRx =
+    /(ditme|duma|conca|concac|caiconlon|vlcc|clmm|sex18|pornhub|xvideos|onlyfans|javhd|xnxx)/i;
+  return profanityRawRx.test(raw) || profanitySpacedRx.test(spaced) || obfuscatedCompactRx.test(compact);
+};
+
+const detectImageMimeFromBytes = (bytes) => {
+  if (!bytes || bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) return "image/png";
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return "image/gif";
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return "image/webp";
+  return null;
+};
+
+const isSafeUploadedMediaUrl = (rawUrl) => {
+  const u = String(rawUrl || "").trim();
+  if (!u || /\.svg(\?|$)/i.test(u)) return false;
+  return u.startsWith("/api/media/") || u.startsWith("/media/");
+};
+
+const isSafeAvatarUrl = (rawUrl) => {
+  const u = String(rawUrl || "").trim();
+  if (!u) return true;
+  if (/^(javascript|vbscript|data):/i.test(u)) return false;
+  if (/\.svg(\?|$)/i.test(u)) return false;
+  if (/googleusercontent\.com/i.test(u)) return false;
+  return u.startsWith("/api/media/") || (u.startsWith("/") && !u.startsWith("//")) || u.startsWith("https://");
+};
+
+const validateDob = (rawDob) => {
+  const s = String(rawDob || "").trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return { ok: false, error: "Vui lòng chọn ngày tháng năm sinh hợp lệ (YYYY-MM-DD)." };
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) {
+    return { ok: false, error: "Ngày sinh không tồn tại trên lịch." };
+  }
+  const now = new Date();
+  if (d.getTime() > now.getTime()) return { ok: false, error: "Ngày sinh không thể ở tương lai." };
+  let age = now.getUTCFullYear() - year;
+  const md = (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
+  const bmd = month * 100 + day;
+  if (md < bmd) age -= 1;
+  if (age < 6 || age > 120) return { ok: false, error: "Độ tuổi hợp lệ từ 6 đến 120 tuổi." };
+  return { ok: true, dob: s };
+};
+
+const isUnder16FromDob = (rawDob) => {
+  const s = String(rawDob || "").trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return true;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const md = (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
+  const bmd = month * 100 + day;
+  if (md < bmd) age -= 1;
+  return age < 16;
+};
+
 export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || typeof ctx?.waitUntil !== "function") return;
@@ -6,16 +108,13 @@ export default {
         try {
           const bucket = env.MEDIA || env.BUCKET || env.R2 || null;
 
-          // 1. Dọn bài viết vi phạm
+          // 1. Dọn bài viết vi phạm (kể cả viết lách luật)
           const rows = await env.DB.prepare(
             `SELECT id, content, image_url, images_json FROM posts ORDER BY rowid DESC LIMIT 200`
           ).all();
 
           for (const p of rows?.results || []) {
-            const text = String(p.content || "");
-            const badWord =
-              /\b(dm|dmm|dcm|đm|đmm|đcm|vcl|vl|vkl|cl|cc|đéo|đĩ|điếm|lồn|cặc|buồi|chó đẻ|súc vật|óc chó|ngu si|khốn nạn)\b/i.test(text) ||
-              /(địt|dit|đụ|du\s*má|vãi\s*(l|c|đ)|con\s*đĩ|thằng\s*khốn)/i.test(text);
+            const badWord = containsProfanityStrict(String(p.content || ""));
 
             let imgs = [];
             try {
@@ -25,7 +124,7 @@ export default {
             if (p.image_url && !imgs.includes(p.image_url)) imgs.unshift(p.image_url);
 
             const badImg = imgs.some((u) =>
-              /(nsfw|18\+|xxx|porn|nude|naked|sex|erotic|hentai|khiêu dâm|khỏa thân)/i.test(String(u || ""))
+              /(nsfw|18\+|xxx|porn|nude|naked|sex|erotic|hentai|khiêu dâm|khỏa thân|\.svg)/i.test(String(u || ""))
             );
 
             if (badImg || badWord) {
@@ -114,10 +213,19 @@ export default {
     const url = new URL(request.url);
     const bucket = env.MEDIA || env.BUCKET || env.R2 || null;
 
-    const origin = request.headers.get("Origin") || url.origin;
+    const reqOrigin = request.headers.get("Origin") || "";
+    const envAllowed = String(env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(reqOrigin);
+    const isAllowedOrigin =
+      !reqOrigin || reqOrigin === url.origin || envAllowed.includes(reqOrigin) || isLocalOrigin;
+
     const corsHeaders = {
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Origin": isAllowedOrigin && reqOrigin ? reqOrigin : url.origin,
+      "Vary": "Origin",
+      ...(isAllowedOrigin ? { "Access-Control-Allow-Credentials": "true" } : {}),
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With"
     };
@@ -320,27 +428,6 @@ export default {
       const s = String(rawQ || "").trim();
       const m = s.match(/(?:#\/post\/|\/post\/)([a-zA-Z0-9-]+)/i);
       return m ? m[1] : "";
-    };
-
-    const validateDob = (rawDob) => {
-      const s = String(rawDob || "").trim();
-      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (!m) return { ok: false, error: "Vui lòng chọn ngày tháng năm sinh hợp lệ (YYYY-MM-DD)." };
-      const year = Number(m[1]);
-      const month = Number(m[2]);
-      const day = Number(m[3]);
-      const d = new Date(Date.UTC(year, month - 1, day));
-      if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) {
-        return { ok: false, error: "Ngày sinh không tồn tại trên lịch." };
-      }
-      const now = new Date();
-      if (d.getTime() > now.getTime()) return { ok: false, error: "Ngày sinh không thể ở tương lai." };
-      let age = now.getUTCFullYear() - year;
-      const md = (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
-      const bmd = month * 100 + day;
-      if (md < bmd) age -= 1;
-      if (age < 6 || age > 120) return { ok: false, error: "Độ tuổi hợp lệ từ 6 đến 120 tuổi." };
-      return { ok: true, dob: s };
     };
 
     // ==================== 2. D1 SAFE HELPERS, SCHEMA & LEGACY MIGRATION ====================
@@ -885,11 +972,12 @@ export default {
 
     const ONLINE_WINDOW_MS = 60000;
 
-    const formatPublicAuthor = (row, fallback = {}, subAdminSet = new Set()) => {
+    const formatPublicAuthor = (row, fallback = {}, subAdminSet = new Set(), options = {}) => {
+      const includePrivate = Boolean(options?.includePrivate);
       const email = String(row?.email || fallback.email || "").trim().toLowerCase();
       const userKey = String(row?.user_key || email || fallback.userKey || "").trim().toLowerCase();
       const username = String(row?.username || makeHandle(email || row?.name || fallback.name)).trim();
-      const displayName = String(row?.name || fallback.name || email || username || "Thành viên").trim();
+      const displayName = String(row?.name || fallback.name || username || "Thành viên").trim();
       const avatar = String(row?.picture || fallback.picture || "").trim();
 
       const mother = isMotherAdminEmail(email || userKey);
@@ -897,18 +985,22 @@ export default {
       const isAdm = mother || sub || row?.role === "admin";
       const tier = String(row?.account_tier || "").trim();
       const isOnline = Number(row?.last_seen_at || 0) >= Date.now() - ONLINE_WINDOW_MS;
+      const dob = String(row?.dob || "").trim();
+      const under16 = isUnder16FromDob(dob);
 
       return {
         id: String(row?.id || fallback.id || username || "member"),
         userKey,
-        email,
+        email: includePrivate ? email : "",
         username,
         handle: username,
         displayName,
         name: displayName,
         avatar,
         picture: avatar,
-        dob: String(row?.dob || "").trim(),
+        dob: includePrivate ? dob : "",
+        isUnder16: under16,
+        canPrivateChat: !under16,
         badge: mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : isAdm ? "Quản trị viên" : String(row?.badge || "Thành viên"),
         role: isAdm ? "admin" : "member",
         isMotherAdmin: mother,
@@ -918,12 +1010,12 @@ export default {
         bio: String(row?.bio || ""),
         cover: String(row?.cover || "from-brand-500 to-sunset-500"),
         pinnedPostId: String(row?.pinned_post_id || "") || null,
-        referralCode: String(row?.referral_code || "").trim(),
-        referrerName: String(row?.referrer_name || "").trim(),
+        referralCode: includePrivate ? String(row?.referral_code || "").trim() : "",
+        referrerName: includePrivate ? String(row?.referrer_name || "").trim() : "",
         accountTier: tier,
         accountTierLabel: formatAccountTierLabel(tier),
-        privilegeText: String(row?.privilege_text || "").trim(),
-        deletionScheduledAt: Number(row?.deletion_scheduled_at || 0) || 0,
+        privilegeText: includePrivate ? String(row?.privilege_text || "").trim() : "",
+        deletionScheduledAt: includePrivate ? (Number(row?.deletion_scheduled_at || 0) || 0) : 0,
         canManageReferrals: mother,
         canManageSubAdmins: mother,
         canHandleAppeals: mother,
@@ -1074,7 +1166,7 @@ export default {
           await safeRun(env.DB, `UPDATE user_profiles SET username = ?1 WHERE LOWER(user_key) = ?2`, [handle, userKey]);
           row.username = handle;
         }
-        const hydrated = formatPublicAuthor(row, {}, subAdminSet);
+        const hydrated = formatPublicAuthor(row, {}, subAdminSet, { includePrivate: true });
         return { ...hydrated, isAdmin: hydrated.role === "admin" };
       }
 
@@ -1085,6 +1177,7 @@ export default {
       const mother = isMotherAdminEmail(email || userKey);
       const sub = !mother && subAdminSet.has(email || userKey);
       const isAdm = mother || sub;
+      const under16 = isUnder16FromDob(parsed.dob || "");
 
       return {
         id: String(parsed.id || (await makeStableUserId(userKey))),
@@ -1097,6 +1190,8 @@ export default {
         avatar,
         picture: avatar,
         dob: String(parsed.dob || ""),
+        isUnder16: under16,
+        canPrivateChat: !under16,
         badge: mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : "Thành viên",
         role: isAdm ? "admin" : "member",
         isMotherAdmin: mother,
@@ -1178,7 +1273,7 @@ export default {
 
       if (violationType === "profanity") {
         const untilIso = addDaysIso(now, 1);
-        const msg = customReason || "Sử dụng ngôn từ thô tục.";
+        const msg = customReason || "Sử dụng ngôn từ thô tục hoặc nội dung độc hại.";
         await safeRun(
           db,
           `UPDATE user_profiles SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3 WHERE LOWER(user_key) = ?4`,
@@ -1189,13 +1284,13 @@ export default {
 
       if (violationType === "nsfw_media") {
         const untilIso = addMonthsIso(now, 5);
-        const msg = customReason || "Đăng tải hình ảnh/video 18+.";
+        const msg = customReason || "Đăng tải hình ảnh/video 18+ hoặc độc hại.";
         await safeRun(
           db,
           `UPDATE user_profiles SET suspended_until = ?1, ban_reason = ?2, updated_at = ?3 WHERE LOWER(user_key) = ?4`,
           [untilIso, msg, ts, uKey]
         );
-        return { punished: true, until: untilIso, message: `Ảnh/video 18+ đã bị xóa và tài khoản bị khóa 5 tháng: ${msg}` };
+        return { punished: true, until: untilIso, message: `Ảnh/video vi phạm đã bị xóa và tài khoản bị khóa 5 tháng: ${msg}` };
       }
 
       return { punished: false };
@@ -1232,14 +1327,44 @@ export default {
     };
 
     const inspectTextViolation = async (db, user, text, channel = "post") => {
-      const clean = String(text || "").trim();
+      const clean = sanitizeDangerousText(text);
       if (!clean) return { verdict: "clean" };
 
-      const profanityRxList = [
-        /\b(dm|dmm|dcm|đm|đmm|đcm|vcl|vl|vkl|cl|cc|đéo|đĩ|điếm|lồn|cặc|buồi|chó đẻ|súc vật|óc chó|ngu si|khốn nạn)\b/i,
-        /(địt|dit|đụ|du\s*má|vãi\s*(l|c|đ)|con\s*đĩ|thằng\s*khốn)/i
-      ];
-      for (const rx of profanityRxList) if (rx.test(clean)) return { verdict: "profanity" };
+      if (containsProfanityStrict(clean)) {
+        return { verdict: "profanity" };
+      }
+
+      const lower = clean.toLowerCase();
+      const userUnder16 = user ? isUnder16FromDob(user.dob) : true;
+      const isPublicChannel = channel === "post" || channel === "comment" || channel === "profile";
+
+      const phoneRx = /(?:\+84|0)(?:[\s.-]*\d){8,10}\b/;
+      const dangerousLinkRx = /(bit\.ly|tinyurl|t\.me|telegram\.me|zalo\.me|wa\.me|discord\.gg|fb\.com|onlyfans|18\+|xxx)/i;
+      const anyUrlRx = /(https?:\/\/[^\s]+|www\.[^\s]+)/gi;
+
+      if (phoneRx.test(lower) && (userUnder16 || isPublicChannel)) {
+        return {
+          verdict: "pii_or_link",
+          reason: "Không được chia sẻ số điện thoại ở khu vực công khai hoặc tài khoản dưới 16 tuổi để đảm bảo an toàn."
+        };
+      }
+
+      if (dangerousLinkRx.test(lower)) {
+        return {
+          verdict: "pii_or_link",
+          reason: "Không được phép gửi đường dẫn rút gọn hoặc dẫn sang ứng dụng nhắn tin ngoài."
+        };
+      }
+
+      const foundUrls = lower.match(anyUrlRx) || [];
+      for (const u of foundUrls) {
+        if (!u.startsWith(url.origin.toLowerCase()) && (userUnder16 || isPublicChannel)) {
+          return {
+            verdict: "pii_or_link",
+            reason: "Không được phép chèn đường dẫn website bên ngoài tại đây."
+          };
+        }
+      }
 
       const uKey = getUserKey(user);
       if (db && uKey) {
@@ -1270,7 +1395,11 @@ export default {
       try {
         const aiRes = await runAiModel("@cf/meta/llama-3.1-8b-instruct", {
           messages: [
-            { role: "system", content: 'Bạn là AI kiểm duyệt nội dung mạng xã hội tiếng Việt. Chỉ trả về JSON: {"verdict":"clean|profanity|spam"}.' },
+            {
+              role: "system",
+              content:
+                'Bạn là AI kiểm duyệt cực kỳ nghiêm ngặt cho cộng đồng văn hóa Việt Nam có cả trẻ em và người lớn. Phân loại nội dung có chửi thề, xúc phạm nặng, bắt nạt, gạ gẫm tình dục, kích động tự hại, bạo lực hay spam không. Chỉ trả về JSON: {"verdict":"clean|profanity|spam"}.'
+            },
             { role: "user", content: clean.slice(0, 1200) }
           ],
           max_tokens: 60
@@ -1284,17 +1413,31 @@ export default {
 
     const inspectMedia18Plus = async ({ mediaUrl = "", mimeType = "", bytes = null }) => {
       const hint = `${mediaUrl} ${mimeType}`.toLowerCase();
-      const nsfwWords = ["nsfw", "18+", "xxx", "porn", "nude", "naked", "sex", "erotic", "hentai", "khiêu dâm", "khỏa thân"];
+      const nsfwWords = ["nsfw", "18+", "xxx", "porn", "nude", "naked", "sex", "erotic", "hentai", "khiêu dâm", "khỏa thân", "svg"];
       if (nsfwWords.some((k) => hint.includes(k))) return { is18Plus: true };
 
       if (bytes && bytes.byteLength > 0 && bytes.byteLength <= 4 * 1024 * 1024) {
         try {
-          const aiRes = await runAiModel("@cf/microsoft/resnet-50", { image: Array.from(bytes) });
-          const labels = Array.isArray(aiRes) ? aiRes : aiRes?.labels || [];
-          for (const item of labels) {
-            const lbl = String(item?.label || "").toLowerCase();
-            if (Number(item?.score || 0) >= 0.7 && nsfwWords.some((k) => lbl.includes(k))) return { is18Plus: true };
-          }
+          const aiRes = await runAiModel("@cf/meta/llama-3.2-11b-vision-instruct", {
+            messages: [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: 'Kiểm tra nghiêm ngặt ảnh này cho cộng đồng có trẻ em: Có khỏa thân, gợi cảm quá mức, bạo lực, máu me, vũ khí, ma túy, hoặc chứa chữ chửi thề/link web xấu/mã QR đáng ngờ không? Chỉ trả lời JSON: {"unsafe": true|false}'
+                  },
+                  {
+                    type: "image_url",
+                    image_url: { url: `data:${mimeType || "image/jpeg"};base64,${bytesToBase64(bytes)}` }
+                  }
+                ]
+              }
+            ],
+            max_tokens: 40
+          });
+          const parsed = parseJsonLoose(aiRes?.response ?? aiRes);
+          if (parsed?.unsafe === true) return { is18Plus: true };
         } catch {}
       }
       return { is18Plus: false };
@@ -1716,10 +1859,11 @@ export default {
         });
         const googleUser = await userRes.json();
         const email = String(googleUser.email || "").trim().toLowerCase();
-        if (!email) return withCors(Response.redirect(`${url.origin}/?auth_error=oauth_failed`, 302));
+        if (!email || googleUser.verified_email === false) {
+          return withCors(Response.redirect(`${url.origin}/?auth_error=oauth_failed`, 302));
+        }
 
-        const googlePicture = String(googleUser.picture || "").trim();
-        const googleName = String(googleUser.name || email.split("@")[0] || "Thành viên").trim();
+        const googleName = sanitizeDangerousText(googleUser.name || email.split("@")[0] || "Thành viên");
         const userKey = email;
 
         if (env.DB) {
@@ -1772,7 +1916,7 @@ export default {
 
               if (Number(existing.onboarding_completed || 0) === 1 && existing.username) {
                 await safeRun(env.DB, `UPDATE user_profiles SET last_seen_at = ?1 WHERE LOWER(user_key) = ?2`, [Date.now(), userKey]);
-                const hydrated = formatPublicAuthor(existing, {}, subAdminSet);
+                const hydrated = formatPublicAuthor(existing, {}, subAdminSet, { includePrivate: true });
                 const sessionCookie = await buildSessionCookie({ ...hydrated, exp: Date.now() + 7 * 86400000 });
                 const redirectTarget = restored ? `${url.origin}/?restored=1#/feed` : `${url.origin}/#/feed`;
                 const h = new Headers({ Location: redirectTarget });
@@ -1789,7 +1933,7 @@ export default {
           id: String(googleUser.id || (await makeStableUserId(userKey))),
           email,
           name: googleName,
-          picture: googlePicture,
+          picture: "",
           exp: Date.now() + 30 * 60 * 1000
         });
         const h = new Headers({ Location: `${url.origin}/` });
@@ -1864,7 +2008,7 @@ export default {
         );
         if (row) {
           const lock = await checkAccountLock(env.DB, row.user_key);
-          const hydrated = formatPublicAuthor(row, {}, subAdminSet);
+          const hydrated = formatPublicAuthor(row, {}, subAdminSet, { includePrivate: true });
           if (lock.locked) {
             return jsonOk({
               authenticated: false,
@@ -1902,7 +2046,7 @@ export default {
           googleProfile: {
             email: pendingOnboarding.email,
             name: pendingOnboarding.name || "",
-            picture: pendingOnboarding.picture || ""
+            picture: ""
           }
         });
       }
@@ -1959,28 +2103,42 @@ export default {
       const pending = await readSignedCookie("nsdn_onboarding");
       if (!pending?.email) return jsonErr("Phiên xác thực Google đã hết hạn. Vui lòng đăng nhập lại.", 401);
 
+      const userKey = String(pending.email).trim().toLowerCase();
+      if (env.DB) {
+        await ensureSchema(env.DB);
+        const already = await safeFirst(
+          env.DB,
+          `SELECT onboarding_completed FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`,
+          [userKey]
+        );
+        if (already && Number(already.onboarding_completed || 0) === 1) {
+          return jsonErr("Tài khoản đã hoàn tất đăng ký trước đó. Vui lòng đăng nhập lại.", 409);
+        }
+      }
+
       const body = await request.json().catch(() => ({}));
-      const displayName = String(body.displayName || "").trim();
+      const displayName = sanitizeDangerousText(body.displayName || "");
       const username = String(body.username || "").trim().toLowerCase();
-      const avatar = String(body.avatar || pending.picture || "").trim();
+      const avatar = String(body.avatar || "").trim();
       const referralCodeInput = String(body.referralCode || "").trim().toUpperCase();
       const rawDob = String(body.dob || body.birthDate || body.birthday || "").trim();
 
       if (displayName.length < 2 || displayName.length > 40) return jsonErr("Tên hiển thị phải từ 2 đến 40 ký tự.", 400);
       if (!/^[a-z0-9_]{3,24}$/.test(username)) return jsonErr("Username không hợp lệ (3–24 ký tự a-z, 0-9, _).", 400);
+      if (!isSafeAvatarUrl(avatar)) return jsonErr("Đường dẫn ảnh đại diện không hợp lệ.", 400);
 
       const dobCheck = validateDob(rawDob);
       if (!dobCheck.ok) return jsonErr(dobCheck.error, 400);
 
-      const textCheck = await inspectTextViolation(env.DB, null, `${displayName} ${username}`, "post");
+      const textCheck = await inspectTextViolation(env.DB, null, `${displayName} ${username}`, "profile");
       if (textCheck.verdict === "profanity") return jsonErr("Tên hiển thị hoặc username chứa từ ngữ không phù hợp.", 400);
+      if (textCheck.verdict === "pii_or_link") return jsonErr(textCheck.reason, 400);
 
       if (avatar) {
         const nsfw = await inspectMedia18Plus({ mediaUrl: avatar });
         if (nsfw.is18Plus) return jsonErr("Ảnh đại diện không hợp lệ.", 400);
       }
 
-      const userKey = String(pending.email).trim().toLowerCase();
       const stableId = await makeStableUserId(userKey);
       const subAdminSet = await getSubAdminEmailsSet(env.DB);
       const mother = isMotherAdminEmail(userKey);
@@ -1989,6 +2147,7 @@ export default {
       const role = isAdm ? "admin" : "member";
       const badge = mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : "Thành viên";
       const nowIso = new Date().toISOString();
+      const under16 = isUnder16FromDob(dobCheck.dob);
 
       let refCode = "";
       let refName = "";
@@ -1996,7 +2155,6 @@ export default {
       let refPrivilege = "";
 
       if (env.DB) {
-        await ensureSchema(env.DB);
         const dup = await safeFirst(
           env.DB,
           `SELECT user_key FROM user_profiles WHERE LOWER(username) = ?1 AND LOWER(user_key) != ?2 LIMIT 1`,
@@ -2054,6 +2212,8 @@ export default {
         avatar,
         picture: avatar,
         dob: dobCheck.dob,
+        isUnder16: under16,
+        canPrivateChat: !under16,
         badge,
         role,
         isMotherAdmin: mother,
@@ -2213,15 +2373,16 @@ export default {
       if (!lock.locked) return jsonOk({ ok: true, unlocked: true });
 
       const body = await request.json().catch(() => ({}));
-      const content = String(body.content || body.text || "").trim();
+      const content = sanitizeDangerousText(body.content || body.text || "");
       if (!content) return jsonErr("Vui lòng nhập nội dung kháng cự.", 400);
       if (content.length > 1000) return jsonErr("Nội dung tối đa 1000 ký tự.", 400);
 
       const textCheck = await inspectTextViolation(env.DB, null, content, "appeal");
       if (textCheck.verdict === "profanity") return jsonErr("Vui lòng giữ lịch sự, không dùng từ ngữ thô tục khi kháng cự.", 400);
+      if (textCheck.verdict === "pii_or_link") return jsonErr(textCheck.reason, 400);
 
       const userKey = String(row.user_key).toLowerCase();
-      let appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 1`, [userKey]);
+      const appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 1`, [userKey]);
       if (!appeal) return jsonErr("Chưa kết nối phiên kháng cự.", 400);
 
       const msgId = crypto.randomUUID();
@@ -2259,20 +2420,35 @@ export default {
         if (!obj) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
         const headers = new Headers();
         obj.writeHttpMetadata(headers);
+        const cType = String(headers.get("Content-Type") || "").toLowerCase().split(";")[0].trim();
+        if (!ALLOWED_IMAGE_MIMES.has(cType)) {
+          return withCors(new Response("Định dạng tệp bị chặn.", { status: 403 }));
+        }
         headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
         return withCors(new Response(obj.body, { status: 200, headers }));
       }
       if (env.DB) {
         await ensureSchema(env.DB);
         const row = await safeFirst(env.DB, `SELECT mime_type, base64_data FROM media_assets WHERE media_key = ?1 LIMIT 1`, [mediaKey]);
         if (!row?.base64_data) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
+        const cType = String(row.mime_type || "").toLowerCase().split(";")[0].trim();
+        if (!ALLOWED_IMAGE_MIMES.has(cType)) {
+          return withCors(new Response("Định dạng tệp bị chặn.", { status: 403 }));
+        }
         const bin = atob(row.base64_data);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
         return withCors(
           new Response(bytes, {
             status: 200,
-            headers: { "Content-Type": row.mime_type || "image/jpeg", "Cache-Control": "public, max-age=86400" }
+            headers: {
+              "Content-Type": cType,
+              "Cache-Control": "public, max-age=86400",
+              "X-Content-Type-Options": "nosniff",
+              "Content-Security-Policy": "default-src 'none'; sandbox"
+            }
           })
         );
       }
@@ -2280,7 +2456,7 @@ export default {
     }
 
     if ((url.pathname === "/api/upload" || url.pathname === "/api/media") && request.method === "POST") {
-      let user = await getCurrentUser({ allowLocked: true });
+      const user = await getCurrentUser({ allowLocked: true });
       let actorKey = getUserKey(user);
       if (!user) {
         const pending = await readSignedCookie("nsdn_onboarding");
@@ -2293,17 +2469,17 @@ export default {
 
       try {
         const contentType = request.headers.get("Content-Type") || "";
+        const maxBytes = bucket ? 8 * 1024 * 1024 : 1.5 * 1024 * 1024;
         const items = [];
 
         if (contentType.includes("multipart/form-data")) {
           const formData = await request.formData();
           for (const [, value] of formData.entries()) {
             if (value && typeof value.arrayBuffer === "function") {
-              const maxBytes = bucket ? 8 * 1024 * 1024 : 1.5 * 1024 * 1024;
               if (value.size > maxBytes) {
                 return jsonErr(bucket ? "Mỗi ảnh tải lên tối đa 8MB." : "Chưa gắn R2 nên mỗi ảnh tải lên tối đa 1.5MB.", 400);
               }
-              items.push({ mimeType: value.type || "image/jpeg", bytes: new Uint8Array(await value.arrayBuffer()) });
+              items.push({ bytes: new Uint8Array(await value.arrayBuffer()) });
             }
           }
         } else {
@@ -2311,10 +2487,13 @@ export default {
           const rawData = String(body.image || body.url || body.dataUrl || body.base64 || "").trim();
           const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
           if (match) {
+            if (match[2].length > Math.ceil(maxBytes * 1.4)) {
+              return jsonErr(bucket ? "Mỗi ảnh tải lên tối đa 8MB." : "Chưa gắn R2 nên mỗi ảnh tải lên tối đa 1.5MB.", 400);
+            }
             const bin = atob(match[2]);
             const bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-            items.push({ mimeType: match[1] || "image/jpeg", bytes });
+            items.push({ bytes });
           }
         }
 
@@ -2323,27 +2502,33 @@ export default {
         const uploadedUrls = [];
         for (const item of items.slice(0, 4)) {
           if (!item.bytes || item.bytes.length === 0) continue;
-          const nsfw = await inspectMedia18Plus({ mimeType: item.mimeType, bytes: item.bytes });
+
+          const realMime = detectImageMimeFromBytes(item.bytes);
+          if (!realMime) {
+            return jsonErr("Định dạng tệp không hợp lệ! Chỉ chấp nhận ảnh thật JPG, PNG, WEBP, GIF.", 400);
+          }
+
+          const nsfw = await inspectMedia18Plus({ mimeType: realMime, bytes: item.bytes });
           if (nsfw.is18Plus) {
             if (user) {
               const punished = await applyPunishment(env.DB, user, "nsfw_media");
               return jsonErr(punished.message, 403, { punishment: punished });
             }
-            return jsonErr("Ảnh tải lên vi phạm quy định nội dung 18+.", 403);
+            return jsonErr("Ảnh tải lên vi phạm quy định nội dung 18+ hoặc độc hại.", 403);
           }
 
-          const ext = item.mimeType.includes("png") ? "png" : item.mimeType.includes("webp") ? "webp" : item.mimeType.includes("gif") ? "gif" : "jpg";
+          const ext = realMime === "image/png" ? "png" : realMime === "image/webp" ? "webp" : realMime === "image/gif" ? "gif" : "jpg";
           const mediaKey = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
           const mediaUrl = `/api/media/${mediaKey}`;
 
           if (bucket) {
-            await bucket.put(mediaKey, item.bytes, { httpMetadata: { contentType: item.mimeType } });
+            await bucket.put(mediaKey, item.bytes, { httpMetadata: { contentType: realMime } });
           } else if (env.DB) {
             await ensureSchema(env.DB);
             await safeRun(
               env.DB,
               `INSERT INTO media_assets (media_key, mime_type, base64_data, owner_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
-              [mediaKey, item.mimeType, bytesToBase64(item.bytes), actorKey, new Date().toISOString()]
+              [mediaKey, realMime, bytesToBase64(item.bytes), actorKey, new Date().toISOString()]
             );
           } else {
             return jsonErr("Chưa cấu hình kho lưu trữ ảnh.", 500);
@@ -2384,17 +2569,21 @@ export default {
 
       await touchPresence(user);
       const body = await request.json().catch(() => ({}));
-      const content = String(body.content || body.text || "").trim();
+      const content = sanitizeDangerousText(body.content || body.text || "");
       const visibility = body.visibility === "followers" ? "followers" : "public";
       const rawImages = Array.isArray(body.images)
         ? body.images
         : body.image_url || body.imageUrl
         ? [body.image_url || body.imageUrl]
         : [];
-      const images = rawImages.map((u) => String(u || "").trim()).filter(Boolean).slice(0, 4);
+      const nonEmptyImages = rawImages.map((u) => String(u || "").trim()).filter(Boolean).slice(0, 4);
+      if (nonEmptyImages.some((u) => !isSafeUploadedMediaUrl(u))) {
+        return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
+      }
+      const images = nonEmptyImages;
 
       const rawPoll = body.poll && typeof body.poll === "object" ? body.poll : null;
-      const pollQuestion = String(rawPoll?.question || body.poll_question || "").trim();
+      const pollQuestion = sanitizeDangerousText(rawPoll?.question || body.poll_question || "");
       const rawPollOpts = Array.isArray(rawPoll?.options)
         ? rawPoll.options
         : Array.isArray(body.poll_options)
@@ -2403,7 +2592,7 @@ export default {
       const pollOptions = rawPollOpts
         .map((o, idx) => ({
           id: typeof o === "object" && o?.id ? String(o.id) : `opt_${Date.now()}_${idx}`,
-          text: String(typeof o === "string" ? o : o?.text || o?.label || "").trim()
+          text: sanitizeDangerousText(typeof o === "string" ? o : o?.text || o?.label || "")
         }))
         .filter((o) => o.text)
         .slice(0, 4);
@@ -2434,14 +2623,20 @@ export default {
         return jsonErr(punished.message, 403, { punishment: punished });
       }
       if (textCheck.verdict === "spam") {
+        for (const u of images) await deleteMediaEverywhere(u);
         const punished = await applyPunishment(env.DB, user, "spam");
         return jsonErr(punished.message, 429, { punishment: punished });
+      }
+      if (textCheck.verdict === "pii_or_link") {
+        for (const u of images) await deleteMediaEverywhere(u);
+        return jsonErr(textCheck.reason, 400);
       }
 
       await ensureSchema(env.DB);
       const postId = crypto.randomUUID();
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
+      const postStatus = images.length > 0 && user.role !== "admin" ? "pending" : "approved";
 
       const insertRes = await runWithError(
         env.DB,
@@ -2449,10 +2644,36 @@ export default {
            id, content, image_url, images_json, author_id, author_key, author_name, author_email, author_picture,
            visibility, created_at, created_ts, likes_count, reposts_count, comments_count,
            poll_question, poll_options_json, pinned_comment_id, status
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0, 0, ?13, ?14, '', 'approved')`,
-        [postId, content, images[0] || "", JSON.stringify(images), user.id, user.userKey, user.displayName, user.email, user.avatar, visibility, nowIso, nowMs, pollQuestion, JSON.stringify(pollOptions)]
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0, 0, ?13, ?14, '', ?15)`,
+        [
+          postId, content, images[0] || "", JSON.stringify(images),
+          user.id, user.userKey, user.displayName, user.email, user.avatar,
+          visibility, nowIso, nowMs, pollQuestion, JSON.stringify(pollOptions), postStatus
+        ]
       );
       if (!insertRes.ok) return jsonErr(`Không thể lưu bài viết: ${insertRes.error}`, 500);
+
+      if (postStatus === "pending") {
+        const adminTargets = await getAllAdminEmails(env.DB);
+        for (const adminKey of adminTargets) {
+          await createNotification({
+            recipientKey: adminKey,
+            actor: user,
+            type: "mention",
+            text: "đã đăng bài viết có hình ảnh mới đang chờ duyệt",
+            targetId: ""
+          });
+        }
+        return jsonOk(
+          {
+            ok: true,
+            pendingReview: true,
+            message: "Bài viết có hình ảnh đã được gửi tới Quản trị viên kiểm duyệt trước khi hiển thị công khai.",
+            post: null
+          },
+          201
+        );
+      }
 
       const mentions = Array.from(new Set(content.match(/@([a-zA-Z0-9_]+)/g) || []));
       for (const m of mentions) {
@@ -2470,7 +2691,7 @@ export default {
       }
 
       const posts = await loadEnrichedPosts(user, { postId });
-      return jsonOk({ ok: true, post: posts[0] || null }, 201);
+      return jsonOk({ ok: true, pendingReview: false, post: posts[0] || null }, 201);
     }
 
     const singlePostMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
@@ -2499,13 +2720,17 @@ export default {
       if (!isOwner && user.role !== "admin") return jsonErr("Bạn chỉ có thể chỉnh sửa bài viết của chính mình.", 403);
 
       const body = await request.json().catch(() => ({}));
-      const content = String(body.content ?? row.content ?? "").trim();
+      const content = sanitizeDangerousText(body.content ?? row.content ?? "");
       const visibility = body.visibility === "followers" ? "followers" : "public";
       const images = Array.isArray(body.images)
         ? body.images.map((u) => String(u || "").trim()).filter(Boolean).slice(0, 4)
         : [];
+      if (images.some((u) => !isSafeUploadedMediaUrl(u))) {
+        return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
+      }
 
       if (!content && images.length === 0) return jsonErr("Nội dung bài viết không được để trống.", 400);
+      if (content.length > 3000) return jsonErr("Nội dung bài viết tối đa 3000 ký tự.", 400);
 
       for (const img of images) {
         const mediaCheck = await inspectMedia18Plus({ mediaUrl: img });
@@ -2520,15 +2745,40 @@ export default {
         const punished = await applyPunishment(env.DB, user, "profanity");
         return jsonErr(punished.message, 403, { punishment: punished });
       }
+      if (textCheck.verdict === "spam") {
+        const punished = await applyPunishment(env.DB, user, "spam");
+        return jsonErr(punished.message, 429, { punishment: punished });
+      }
+      if (textCheck.verdict === "pii_or_link") return jsonErr(textCheck.reason, 400);
 
+      let oldImgs = [];
+      try {
+        const parsed = JSON.parse(row.images_json || "[]");
+        if (Array.isArray(parsed)) oldImgs = parsed;
+      } catch {}
+      if (row.image_url && !oldImgs.includes(row.image_url)) oldImgs.push(row.image_url);
+      for (const oldImg of oldImgs) {
+        if (!images.includes(oldImg)) await deleteMediaEverywhere(oldImg);
+      }
+
+      const nextStatus = images.length > 0 && user.role !== "admin" ? "pending" : "approved";
       await safeRun(
         env.DB,
-        `UPDATE posts SET content = ?1, image_url = ?2, images_json = ?3, visibility = ?4 WHERE id = ?5`,
-        [content, images[0] || "", JSON.stringify(images), visibility, postId]
+        `UPDATE posts SET content = ?1, image_url = ?2, images_json = ?3, visibility = ?4, status = ?5 WHERE id = ?6`,
+        [content, images[0] || "", JSON.stringify(images), visibility, nextStatus, postId]
       );
 
+      if (nextStatus === "pending") {
+        return jsonOk({
+          ok: true,
+          pendingReview: true,
+          message: "Bài viết có hình ảnh sau khi chỉnh sửa đang chờ Quản trị viên duyệt lại.",
+          post: null
+        });
+      }
+
       const posts = await loadEnrichedPosts(user, { postId });
-      return jsonOk({ ok: true, post: posts[0] || null });
+      return jsonOk({ ok: true, pendingReview: false, post: posts[0] || null });
     }
 
     if (singlePostMatch && request.method === "DELETE") {
@@ -2579,7 +2829,7 @@ export default {
       await ensureSchema(env.DB);
       const postRow = await safeFirst(
         env.DB,
-        `SELECT id, author_key, author_email, author_id FROM posts WHERE id = ?1 LIMIT 1`,
+        `SELECT id, author_key, author_email, author_id FROM posts WHERE id = ?1 AND COALESCE(status, 'approved') = 'approved' LIMIT 1`,
         [postId]
       );
       if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
@@ -2647,7 +2897,11 @@ export default {
       const rawOptionId = String(body.optionId ?? body.option_id ?? body.choice ?? "").trim();
 
       await ensureSchema(env.DB);
-      const postRow = await safeFirst(env.DB, `SELECT poll_options_json FROM posts WHERE id = ?1 LIMIT 1`, [postId]);
+      const postRow = await safeFirst(
+        env.DB,
+        `SELECT poll_options_json FROM posts WHERE id = ?1 AND COALESCE(status, 'approved') = 'approved' LIMIT 1`,
+        [postId]
+      );
       if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
 
       let opts = [];
@@ -2790,7 +3044,7 @@ export default {
       await touchPresence(user);
       const postId = decodeURIComponent(postCommentsMatch[1]);
       const body = await request.json().catch(() => ({}));
-      const content = String(body.content || body.text || "").trim();
+      const content = sanitizeDangerousText(body.content || body.text || "");
       const parentId = String(body.parentId || body.parent_id || "").trim();
 
       if (!content) return jsonErr("Nội dung bình luận không được để trống.", 400);
@@ -2805,9 +3059,14 @@ export default {
         const punished = await applyPunishment(env.DB, user, "spam");
         return jsonErr(punished.message, 429, { punishment: punished });
       }
+      if (textCheck.verdict === "pii_or_link") return jsonErr(textCheck.reason, 400);
 
       await ensureSchema(env.DB);
-      const postRow = await safeFirst(env.DB, `SELECT id, author_key, author_email, author_id FROM posts WHERE id = ?1 LIMIT 1`, [postId]);
+      const postRow = await safeFirst(
+        env.DB,
+        `SELECT id, author_key, author_email, author_id FROM posts WHERE id = ?1 AND COALESCE(status, 'approved') = 'approved' LIMIT 1`,
+        [postId]
+      );
       if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
 
       const commentId = crypto.randomUUID();
@@ -3075,16 +3334,16 @@ export default {
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
       const body = await request.json().catch(() => ({}));
-      const displayName = String(body.displayName ?? body.name ?? user.displayName).trim();
-      const bio = String(body.bio ?? user.bio ?? "").trim();
+      const displayName = sanitizeDangerousText(body.displayName ?? body.name ?? user.displayName);
+      const bio = sanitizeDangerousText(body.bio ?? user.bio ?? "");
       const avatar = String(body.avatar ?? body.picture ?? user.avatar ?? "").trim();
-      let dob = user.dob || "";
 
-      if (body.dob !== undefined && String(body.dob).trim() !== "") {
-        const dobCheck = validateDob(body.dob);
-        if (!dobCheck.ok) return jsonErr(dobCheck.error, 400);
-        dob = dobCheck.dob;
+      if (!isSafeAvatarUrl(avatar)) return jsonErr("Đường dẫn ảnh đại diện không hợp lệ.", 400);
+
+      if (body.dob !== undefined && String(body.dob).trim() !== "" && String(body.dob).trim() !== String(user.dob || "")) {
+        return jsonErr("Ngày sinh được cố định sau khi đăng ký để bảo vệ độ tuổi tài khoản.", 403);
       }
+      const dob = user.dob || "";
 
       if (displayName.length < 2 || displayName.length > 40) return jsonErr("Tên hiển thị phải từ 2 đến 40 ký tự.", 400);
       if (bio.length > 160) return jsonErr("Tiểu sử tối đa 160 ký tự.", 400);
@@ -3097,11 +3356,12 @@ export default {
         }
       }
 
-      const textCheck = await inspectTextViolation(env.DB, user, `${displayName} ${bio}`, "post");
+      const textCheck = await inspectTextViolation(env.DB, user, `${displayName} ${bio}`, "profile");
       if (textCheck.verdict === "profanity") {
         const punished = await applyPunishment(env.DB, user, "profanity");
         return jsonErr(punished.message, 403, { punishment: punished });
       }
+      if (textCheck.verdict === "pii_or_link") return jsonErr(textCheck.reason, 400);
 
       await ensureSchema(env.DB);
       await safeRun(
@@ -3246,12 +3506,13 @@ export default {
           recipientKey: followerKey,
           actor: user,
           type: "follow_accepted",
-          text: "đã đồng ý yêu cầu theo dõi của bạn. Giờ hai bạn có thể nhắn tin cho nhau!",
+          text: "đã đồng ý yêu cầu theo dõi của bạn.",
           targetId: user.username || user.id
         });
       }
 
-      return jsonOk({ ok: true, accepted: true, incomingFollowStatus: "accepted", canMessage: true });
+      const bothOver16 = !isUnder16FromDob(user.dob) && !isUnder16FromDob(followerProf.dob);
+      return jsonOk({ ok: true, accepted: true, incomingFollowStatus: "accepted", canMessage: bothOver16 });
     }
 
     const followRejectMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow\/reject$/);
@@ -3333,18 +3594,20 @@ export default {
       const isBlocked = followSets.blockedKeys.has(targetKey);
       const followStatus = getFollowStatusLabel(targetKey, followSets);
       const incomingFollowStatus = getIncomingFollowStatusLabel(targetKey, followSets);
-      const canMessage = !isBlocked && (followStatus === "accepted" || incomingFollowStatus === "accepted");
+      const myUnder16 = !currentUser || isUnder16FromDob(currentUser.dob);
+      const targetUnder16 = isUnder16FromDob(prof.dob);
+      const canMessage = !isBlocked && !myUnder16 && !targetUnder16 && (followStatus === "accepted" || incomingFollowStatus === "accepted");
       const canViewContent = !isBlocked && canViewLockedProfileContent(prof, targetKey, myKey, followSets);
 
       const baseUser = formatPublicAuthor(prof, {}, subAdminSet);
       const userObj = {
         ...baseUser,
         bio: canViewContent ? baseUser.bio : "",
-        dob: canViewContent ? baseUser.dob : "",
+        dob: "",
         pinnedPostId: canViewContent ? baseUser.pinnedPostId : null,
-        referralCode: canViewContent ? baseUser.referralCode : "",
-        referrerName: canViewContent ? baseUser.referrerName : "",
-        privilegeText: canViewContent ? baseUser.privilegeText : "",
+        referralCode: "",
+        referrerName: "",
+        privilegeText: "",
         canViewLockedContent: canViewContent,
         isFollowing: followStatus === "accepted",
         followStatus,
@@ -3451,7 +3714,7 @@ export default {
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
-    // ==================== 12. CONVERSATIONS, RECALL & REALTIME ====================
+    // ==================== 12. CONVERSATIONS (>= 16 ONLY), RECALL & REALTIME ====================
     const hasAcceptedFollowBetween = async (db, keyA, keyB) => {
       if (!db || !keyA || !keyB) return false;
       const row = await safeFirst(
@@ -3482,7 +3745,9 @@ export default {
     };
 
     const buildConversationsList = async (currentUser) => {
-      if (!currentUser || !env.DB) return { conversations: [], contacts: [], onlineIds: [] };
+      if (!currentUser || !env.DB || isUnder16FromDob(currentUser.dob)) {
+        return { conversations: [], contacts: [], onlineIds: [] };
+      }
       await ensureSchema(env.DB);
       const profiles = await loadAllProfiles(env.DB);
       const followSets = await getFollowAndBlockSets(env.DB, currentUser.userKey);
@@ -3525,7 +3790,12 @@ export default {
         if (!acceptedPartnerKeys.has(partnerKey)) continue;
 
         const partnerProf = profiles.byKey.get(partnerKey);
-        if (!partnerProf || Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0) continue;
+        if (
+          !partnerProf ||
+          Number(partnerProf.permanently_banned || 0) === 1 ||
+          Number(partnerProf.deletion_scheduled_at || 0) > 0 ||
+          isUnder16FromDob(partnerProf.dob)
+        ) continue;
 
         const partner = formatPublicAuthor(partnerProf, {}, profiles.subAdminSet);
         const messages = msgsByConv.get(c.id) || [];
@@ -3541,7 +3811,12 @@ export default {
         if (pKey === currentUser.userKey) continue;
         if (followSets.blockedKeys.has(pKey) || followSets.blockedByKeys.has(pKey)) continue;
         const partnerProf = profiles.byKey.get(pKey);
-        if (!partnerProf || Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0) continue;
+        if (
+          !partnerProf ||
+          Number(partnerProf.permanently_banned || 0) === 1 ||
+          Number(partnerProf.deletion_scheduled_at || 0) > 0 ||
+          isUnder16FromDob(partnerProf.dob)
+        ) continue;
         contacts.push({
           partner: formatPublicAuthor(partnerProf, {}, profiles.subAdminSet),
           conversationId: convByPartnerKey.get(pKey) || null,
@@ -3556,6 +3831,9 @@ export default {
       const currentUser = await getCurrentUser();
       if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
       await touchPresence(currentUser);
+      if (isUnder16FromDob(currentUser.dob)) {
+        return jsonOk({ ok: true, conversations: [], contacts: [], onlineIds: [], restrictedUnder16: true });
+      }
       const data = await buildConversationsList(currentUser);
       return jsonOk({ ok: true, conversations: data.conversations, contacts: data.contacts, onlineIds: data.onlineIds });
     }
@@ -3565,10 +3843,17 @@ export default {
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
+      if (isUnder16FromDob(user.dob)) {
+        return jsonErr("Tài khoản dưới 16 tuổi không được phép sử dụng tính năng nhắn tin riêng để đảm bảo an toàn.", 403);
+      }
+
       await touchPresence(user);
       const body = await request.json().catch(() => ({}));
       const partnerProf = await resolveProfileByAny(env.DB, body.partnerId || body.userId || body.username);
       if (!partnerProf) return jsonErr("Không tìm thấy người dùng để nhắn tin.", 404);
+      if (isUnder16FromDob(partnerProf.dob)) {
+        return jsonErr("Không thể nhắn tin riêng với tài khoản dưới 16 tuổi.", 403);
+      }
       const partnerKey = String(partnerProf.user_key).toLowerCase();
       if (partnerKey === user.userKey) return jsonErr("Không thể tự nhắn tin với chính mình.", 400);
 
@@ -3603,7 +3888,7 @@ export default {
     const convSeenMatch = url.pathname.match(/^\/api\/conversations\/([^/]+)\/seen$/);
     if (convSeenMatch && request.method === "POST") {
       const currentUser = await getCurrentUser();
-      if (!currentUser || !env.DB) return jsonOk({ ok: true });
+      if (!currentUser || !env.DB || isUnder16FromDob(currentUser.dob)) return jsonOk({ ok: true });
       await touchPresence(currentUser);
       const convId = decodeURIComponent(convSeenMatch[1]);
       await ensureSchema(env.DB);
@@ -3618,7 +3903,7 @@ export default {
     const convTypingMatch = url.pathname.match(/^\/api\/conversations\/([^/]+)\/typing$/);
     if (convTypingMatch && request.method === "POST") {
       const currentUser = await getCurrentUser();
-      if (!currentUser || !env.DB) return jsonOk({ ok: true });
+      if (!currentUser || !env.DB || isUnder16FromDob(currentUser.dob)) return jsonOk({ ok: true });
       await touchPresence(currentUser);
       const convId = decodeURIComponent(convTypingMatch[1]);
       const body = await request.json().catch(() => ({}));
@@ -3638,6 +3923,10 @@ export default {
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
 
+      if (isUnder16FromDob(user.dob)) {
+        return jsonErr("Tài khoản dưới 16 tuổi không được phép nhắn tin riêng.", 403);
+      }
+
       await touchPresence(user);
       const convId = decodeURIComponent(convMsgMatch[1]);
       await ensureSchema(env.DB);
@@ -3649,13 +3938,25 @@ export default {
       if (u1 !== user.userKey && u2 !== user.userKey) return jsonErr("Bạn không thuộc cuộc trò chuyện này.", 403);
 
       const recipientKey = u1 === user.userKey ? u2 : u1;
+      const partnerProf = await resolveProfileByAny(env.DB, recipientKey);
+      if (!partnerProf || isUnder16FromDob(partnerProf.dob)) {
+        return jsonErr("Không thể nhắn tin riêng với tài khoản dưới 16 tuổi.", 403);
+      }
+
+      const { blockedKeys, blockedByKeys } = await getFollowAndBlockSets(env.DB, user.userKey);
+      if (blockedKeys.has(recipientKey) || blockedByKeys.has(recipientKey)) {
+        return jsonErr("Không thể nhắn tin do tài khoản đã bị chặn.", 403);
+      }
+
       const canChat = await hasAcceptedFollowBetween(env.DB, user.userKey, recipientKey);
       if (!canChat) return jsonErr("Cần được đồng ý theo dõi trước khi nhắn tin.", 403);
 
       const body = await request.json().catch(() => ({}));
-      const text = String(body.text || body.content || "").trim();
+      const text = sanitizeDangerousText(body.text || body.content || "");
       const image = String(body.image || "").trim();
       if (!text && !image) return jsonErr("Tin nhắn trống.", 400);
+      if (text.length > 2000) return jsonErr("Tin nhắn tối đa 2000 ký tự.", 400);
+      if (image && !isSafeUploadedMediaUrl(image)) return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
 
       if (image) {
         const nsfw = await inspectMedia18Plus({ mediaUrl: image });
@@ -3669,12 +3970,18 @@ export default {
       if (text) {
         const check = await inspectTextViolation(env.DB, user, text, "direct_message");
         if (check.verdict === "profanity") {
+          if (image) await deleteMediaEverywhere(image);
           const punished = await applyPunishment(env.DB, user, "profanity");
           return jsonErr(punished.message, 403, { punishment: punished });
         }
         if (check.verdict === "spam") {
+          if (image) await deleteMediaEverywhere(image);
           const punished = await applyPunishment(env.DB, user, "spam");
           return jsonErr(punished.message, 429, { punishment: punished });
+        }
+        if (check.verdict === "pii_or_link") {
+          if (image) await deleteMediaEverywhere(image);
+          return jsonErr(check.reason, 400);
         }
       }
 
@@ -3795,6 +4102,7 @@ export default {
       const since = Number(url.searchParams.get("since") || 0);
       const notifSince = Number(url.searchParams.get("notifSince") || 0);
       const convId = String(url.searchParams.get("convId") || "").trim();
+      const userUnder16 = isUnder16FromDob(currentUser.dob);
 
       let newNotifs = [];
       let newMessages = [];
@@ -3821,7 +4129,7 @@ export default {
         }));
       }
 
-      if (!isInit && since > 0) {
+      if (!userUnder16 && !isInit && since > 0) {
         const newMsgsRaw = await safeAll(
           env.DB,
           `SELECT * FROM direct_messages
@@ -3862,9 +4170,12 @@ export default {
 
       let pendingReports = null;
       let pendingAppeals = null;
+      let pendingPosts = null;
       if (currentUser.role === "admin") {
         const repRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM reports WHERE COALESCE(status, 'pending') = 'pending'`);
         pendingReports = Number(repRow?.total || 0);
+        const postPendRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'pending'`);
+        pendingPosts = Number(postPendRow?.total || 0);
         if (currentUser.canHandleAppeals) {
           const aplRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM appeals WHERE COALESCE(status, 'open') = 'open'`);
           pendingAppeals = Number(aplRow?.total || 0);
@@ -3873,7 +4184,7 @@ export default {
 
       let partnerTyping = false;
       let seenInActiveConv = false;
-      if (convId) {
+      if (!userUnder16 && convId) {
         const conv = await safeFirst(env.DB, `SELECT typing_user_key, typing_until FROM conversations WHERE id = ?1 LIMIT 1`, [convId]);
         if (conv && conv.typing_user_key && conv.typing_user_key !== currentUser.userKey && Number(conv.typing_until) > serverNow) {
           partnerTyping = true;
@@ -3893,6 +4204,7 @@ export default {
         newNotifs,
         pendingReports,
         pendingAppeals,
+        pendingPosts,
         newMessages,
         recalledMessages,
         partnerTyping,
@@ -3922,6 +4234,7 @@ export default {
     var lastUnreadNotifs = -1;
     var lastPendingReports = -1;
     var lastPendingAppeals = -1;
+    var lastPendingPosts = -1;
     var lastTypingState = false;
     var closed = false;
     var inFlight = false;
@@ -3987,12 +4300,23 @@ export default {
 
         if (typeof data.pendingReports === "number") {
           var badge = document.getElementById("nav-admin-badge");
-          var totalBadge = data.pendingReports + (typeof data.pendingAppeals === "number" ? data.pendingAppeals : 0);
+          var totalBadge =
+            data.pendingReports +
+            (typeof data.pendingAppeals === "number" ? data.pendingAppeals : 0) +
+            (typeof data.pendingPosts === "number" ? data.pendingPosts : 0);
           if (badge) badge.textContent = totalBadge;
           if (lastPendingReports !== -1 && data.pendingReports > lastPendingReports && typeof window.showToast === "function") {
             window.showToast("Có báo cáo vi phạm mới cần duyệt!", "warning");
           }
           lastPendingReports = data.pendingReports;
+        }
+
+        if (typeof data.pendingPosts === "number") {
+          if (lastPendingPosts !== -1 && data.pendingPosts > lastPendingPosts && typeof window.showToast === "function") {
+            window.showToast("Có bài viết chứa hình ảnh mới đang chờ duyệt!", "warning");
+          }
+          lastPendingPosts = data.pendingPosts;
+          fire("pending:refresh", { count: data.pendingPosts });
         }
 
         if (typeof data.pendingAppeals === "number") {
@@ -4115,8 +4439,8 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       const code = String(body.code || "").trim().toUpperCase();
-      const referrerName = String(body.referrerName || "").trim();
-      const privilegeText = String(body.privilegeText || "").trim();
+      const referrerName = sanitizeDangerousText(body.referrerName || "");
+      const privilegeText = sanitizeDangerousText(body.privilegeText || "");
       const accountTier = body.accountTier === "premium" ? "premium" : "normal";
 
       if (!/^[A-Z0-9_-]{3,24}$/.test(code)) return jsonErr("Mã giới thiệu phải dài 3–24 ký tự (A-Z, 0-9, _, -).", 400);
@@ -4266,7 +4590,7 @@ export default {
         if (statusFilter === "locked" && !lock.locked) continue;
         if (statusFilter === "pending_deletion" && !lock.pendingDeletion) continue;
 
-        const author = formatPublicAuthor(row, {}, profiles.subAdminSet);
+        const author = formatPublicAuthor(row, {}, profiles.subAdminSet, { includePrivate: true });
         if (q) {
           const hit =
             author.displayName.toLowerCase().includes(q) ||
@@ -4309,7 +4633,7 @@ export default {
       const body = await request.json().catch(() => ({}));
       const lockType = body.lockType === "timed" ? "timed" : "permanent";
       const durationMinutes = Number(body.durationMinutes || 60);
-      const reason = String(body.reason || "").trim() || "Vi phạm quy định cộng đồng.";
+      const reason = sanitizeDangerousText(body.reason || "") || "Vi phạm quy định cộng đồng.";
 
       const result = await lockUserAccount(env.DB, targetProf, { lockType, durationMinutes, reason });
       return jsonOk({ ok: true, lock: result });
@@ -4410,7 +4734,7 @@ export default {
 
       const appealId = decodeURIComponent(adminAppealMsgMatch[1]);
       const body = await request.json().catch(() => ({}));
-      const content = String(body.content || body.text || "").trim();
+      const content = sanitizeDangerousText(body.content || body.text || "");
       if (!content) return jsonErr("Vui lòng nhập nội dung phản hồi.", 400);
 
       await ensureSchema(env.DB);
@@ -4471,7 +4795,7 @@ export default {
       return jsonOk({ ok: true, unlocked: unlockUser });
     }
 
-    // ==================== 16. REPORTS & ADMIN ACTIONS ====================
+    // ==================== 16. REPORTS, PENDING IMAGE POSTS & ADMIN ACTIONS ====================
     if (url.pathname === "/api/reports" && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
@@ -4479,11 +4803,14 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       const targetPostId = String(body.targetPostId || body.postId || "").trim();
-      const reason = String(body.reason || "").trim();
-      const note = String(body.note || "").trim();
+      const reason = sanitizeDangerousText(body.reason || "");
+      const note = sanitizeDangerousText(body.note || "");
       if (!targetPostId || !reason) return jsonErr("Thiếu thông tin báo cáo.", 400);
 
       await ensureSchema(env.DB);
+      const existsPost = await safeFirst(env.DB, `SELECT id FROM posts WHERE id = ?1 LIMIT 1`, [targetPostId]);
+      if (!existsPost) return jsonErr("Bài viết không tồn tại.", 404);
+
       const reportId = crypto.randomUUID();
       const nowMs = Date.now();
       const insertRes = await runWithError(
@@ -4515,7 +4842,7 @@ export default {
       if (!currentUser || currentUser.role !== "admin") {
         return jsonErr("Chỉ Quản trị viên mới có quyền truy cập.", 403);
       }
-      if (!env.DB) return jsonOk({ ok: true, reports: [], stats: { pendingCount: 0, hiddenPostsCount: 0, bannedUsersCount: 0 } });
+      if (!env.DB) return jsonOk({ ok: true, reports: [], stats: { pendingCount: 0, pendingPostsCount: 0, hiddenPostsCount: 0, bannedUsersCount: 0 } });
 
       await ensureSchema(env.DB);
       const profiles = await loadAllProfiles(env.DB);
@@ -4538,7 +4865,8 @@ export default {
               name: postRow.author_name,
               picture: postRow.author_picture
             },
-            profiles.subAdminSet
+            profiles.subAdminSet,
+            { includePrivate: true }
           );
         }
 
@@ -4557,6 +4885,7 @@ export default {
       }
 
       const pendingCount = reports.filter((r) => r.status === "pending").length;
+      const pendingPostsRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'pending'`);
       const hiddenRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status != 'approved'`);
       const nowIso = new Date().toISOString();
       const bannedRow = await safeFirst(
@@ -4570,10 +4899,121 @@ export default {
         reports,
         stats: {
           pendingCount,
+          pendingPostsCount: Number(pendingPostsRow?.total || 0),
           hiddenPostsCount: Number(hiddenRow?.total || 0),
           bannedUsersCount: Number(bannedRow?.total || 0)
         }
       });
+    }
+
+    if (url.pathname === "/api/admin/pending-posts" && request.method === "GET") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền truy cập.", 403);
+      }
+      if (!env.DB) return jsonOk({ ok: true, posts: [] });
+
+      await ensureSchema(env.DB);
+      const profiles = await loadAllProfiles(env.DB);
+      const rows = await safeAll(env.DB, `SELECT * FROM posts WHERE status = 'pending' ORDER BY rowid ASC LIMIT 100`);
+
+      const posts = rows.map((p) => {
+        const aKey = String(p.author_key || p.author_email || "").trim().toLowerCase();
+        const prof = profiles.byKey.get(aKey) || profiles.byId.get(String(p.author_id || "").toLowerCase()) || null;
+        let images = [];
+        try {
+          const parsed = JSON.parse(p.images_json || "[]");
+          if (Array.isArray(parsed)) images = parsed.filter(Boolean);
+        } catch {}
+        if (images.length === 0 && p.image_url) images = [p.image_url];
+
+        return {
+          id: p.id,
+          content: String(p.content || ""),
+          images,
+          visibility: String(p.visibility || "public"),
+          createdAt: toTs(Number(p.created_ts) || p.created_at),
+          author: formatPublicAuthor(
+            prof,
+            { id: p.author_id || aKey, userKey: aKey, email: p.author_email, name: p.author_name, picture: p.author_picture },
+            profiles.subAdminSet,
+            { includePrivate: true }
+          )
+        };
+      });
+
+      return jsonOk({ ok: true, posts });
+    }
+
+    const adminPendingMatch = url.pathname.match(/^\/api\/admin\/pending-posts\/([^/]+)\/action$/);
+    if (adminPendingMatch && request.method === "POST") {
+      const currentUser = await getCurrentUser();
+      if (!currentUser || currentUser.role !== "admin") {
+        return jsonErr("Chỉ Quản trị viên mới có quyền thực hiện.", 403);
+      }
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+
+      const postId = decodeURIComponent(adminPendingMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const action = String(body.action || "").trim();
+
+      await ensureSchema(env.DB);
+      const postRow = await safeFirst(env.DB, `SELECT * FROM posts WHERE id = ?1 LIMIT 1`, [postId]);
+      if (!postRow) return jsonErr("Không tìm thấy bài viết.", 404);
+
+      const ownerKey = await resolvePostOwnerKey(postRow);
+
+      if (action === "approve") {
+        await safeRun(env.DB, `UPDATE posts SET status = 'approved' WHERE id = ?1`, [postId]);
+        if (ownerKey) {
+          await createNotification({
+            recipientKey: ownerKey,
+            actor: currentUser,
+            type: "info",
+            text: "đã duyệt bài viết có hình ảnh của bạn!",
+            targetId: postId
+          });
+        }
+        return jsonOk({ ok: true, approved: true });
+      }
+
+      if (action === "reject" || action === "ban_user") {
+        let imgs = [];
+        try {
+          const parsed = JSON.parse(postRow.images_json || "[]");
+          if (Array.isArray(parsed)) imgs = parsed;
+        } catch {}
+        if (postRow.image_url && !imgs.includes(postRow.image_url)) imgs.push(postRow.image_url);
+        for (const img of imgs) await deleteMediaEverywhere(img);
+
+        await safeRun(env.DB, `DELETE FROM comments WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM post_reactions WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM poll_votes WHERE post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM reports WHERE target_post_id = ?1`, [postId]);
+        await safeRun(env.DB, `DELETE FROM posts WHERE id = ?1`, [postId]);
+
+        if (action === "ban_user" && ownerKey && !isMotherAdminEmail(ownerKey)) {
+          const targetProf = await resolveProfileByAny(env.DB, ownerKey);
+          if (targetProf) {
+            await lockUserAccount(env.DB, targetProf, {
+              lockType: body.lockType === "timed" ? "timed" : "permanent",
+              durationMinutes: Number(body.durationMinutes || 1440),
+              reason: sanitizeDangerousText(body.reason || "") || "Đăng tải hình ảnh vi phạm quy định."
+            });
+          }
+        } else if (ownerKey) {
+          await createNotification({
+            recipientKey: ownerKey,
+            actor: currentUser,
+            type: "info",
+            text: `đã từ chối bài viết của bạn. Lý do: ${sanitizeDangerousText(body.reason || "") || "Hình ảnh chưa phù hợp quy định."}`,
+            targetId: ""
+          });
+        }
+        return jsonOk({ ok: true, rejected: true });
+      }
+
+      return jsonErr("Hành động không hợp lệ.", 400);
     }
 
     const adminActionMatch = url.pathname.match(/^\/api\/admin\/reports\/([^/]+)\/action$/);
@@ -4637,7 +5077,7 @@ export default {
 
         const lockType = body.lockType === "timed" ? "timed" : "permanent";
         const durationMinutes = Number(body.durationMinutes || 60);
-        const reason = String(body.reason || report.reason || "").trim() || "Vi phạm tiêu chuẩn cộng đồng.";
+        const reason = sanitizeDangerousText(body.reason || report.reason || "") || "Vi phạm tiêu chuẩn cộng đồng.";
         await lockUserAccount(env.DB, targetProf, { lockType, durationMinutes, reason });
       }
 
@@ -4838,7 +5278,6 @@ self.addEventListener("fetch", (event) => {
   const reqUrl = new URL(req.url);
   if (reqUrl.origin !== self.location.origin) return;
 
-  // Không can thiệp API, đăng nhập Google, SW hoặc Manifest
   if (
     reqUrl.pathname.startsWith("/api/") ||
     reqUrl.pathname.startsWith("/auth/") ||
@@ -4849,7 +5288,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Với trang HTML (navigate): ưu tiên mạng để luôn mới nhất, mất mạng mới dùng bản lưu
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)
@@ -4872,7 +5310,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Các file tĩnh khác (ảnh icon, css, js): ưu tiên mạng, dự phòng cache
   event.respondWith(
     fetch(req)
       .then((res) => {
