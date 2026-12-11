@@ -110,8 +110,8 @@
                     </div>
                     <div class="p-4 rounded-2xl bg-white/[0.07] border border-white/10 backdrop-blur-sm">
                         <div class="w-9 h-9 rounded-xl bg-sunset-500/20 text-amber-300 flex items-center justify-center mb-2.5"><i class="fa-solid fa-comments"></i></div>
-                        <h3 class="font-bold text-sm text-white mb-1">Nhắn tin Realtime</h3>
-                        <p class="text-xs text-slate-300 leading-relaxed">Chỉ bạn bè đã đồng ý theo dõi mới nhắn tin, bảo mật &amp; thu hồi tức thì.</p>
+                        <h3 class="font-bold text-sm text-white mb-1">Nhắn tin An toàn</h3>
+                        <p class="text-xs text-slate-300 leading-relaxed">Kiểm duyệt đa tầng, bảo vệ lứa tuổi &amp; thu hồi tức thì.</p>
                     </div>
                     <div class="p-4 rounded-2xl bg-white/[0.07] border border-white/10 backdrop-blur-sm">
                         <div class="w-9 h-9 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center mb-2.5"><i class="fa-solid fa-shield-heart"></i></div>
@@ -222,13 +222,13 @@
                     <div class="flex items-center justify-between mb-3">
                         <span class="text-xs font-bold uppercase tracking-wider text-brand-700">Bước 1 • Ảnh đại diện</span>
                         <label class="text-xs font-semibold text-brand-600 hover:underline cursor-pointer">
-                            <i class="fa-solid fa-upload mr-1"></i>Đổi ảnh khác
-                            <input type="file" accept="image/*" class="hidden" onchange="handleOnboardingAvatarUpload(event)">
+                            <i class="fa-solid fa-upload mr-1"></i>Chọn ảnh (JPG/PNG/WEBP)
+                            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="handleOnboardingAvatarUpload(event)">
                         </label>
                     </div>
                     <div class="flex items-center gap-4">
                         <img id="ob-avatar-preview" src="" alt="Avatar" class="w-16 h-16 rounded-2xl object-cover border-2 border-brand-500 shadow bg-white shrink-0">
-                        <p class="text-xs text-slate-500 leading-relaxed">Mặc định lấy từ tài khoản Google của bạn. Bạn có thể giữ nguyên hoặc tải ảnh cá nhân khác lên máy chủ.</p>
+                        <p class="text-xs text-slate-500 leading-relaxed">Hệ thống sử dụng ảnh đại diện mặc định an toàn. Bạn có thể giữ nguyên hoặc tải ảnh cá nhân hợp lệ lên.</p>
                     </div>
                 </div>
 
@@ -253,6 +253,7 @@
                         <i class="fa-regular fa-calendar-days absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none"></i>
                         <input id="ob-dob" type="date" required min="1910-01-01" class="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 outline-none text-sm font-semibold transition-all">
                     </div>
+                    <p class="text-[11px] text-slate-400 mt-1">Dùng để hiển thị trải nghiệm phù hợp lứa tuổi (cố định sau khi đăng ký).</p>
                 </div>
 
                 <div>
@@ -420,9 +421,12 @@
             </div>
             <form onsubmit="saveProfileChanges(event)" class="space-y-4">
                 <div><label class="block text-xs font-bold text-slate-600 mb-1">Tên hiển thị</label><input id="ep-name" type="text" required minlength="2" maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 outline-none text-sm font-semibold"></div>
-                <div><label class="block text-xs font-bold text-slate-600 mb-1">Ngày sinh</label><input id="ep-dob" type="date" min="1910-01-01" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 outline-none text-sm font-semibold"></div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Ngày sinh <span class="text-slate-400 font-normal">(được cố định)</span></label>
+                    <input id="ep-dob" type="date" disabled class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed outline-none text-sm font-semibold">
+                </div>
                 <div><label class="block text-xs font-bold text-slate-600 mb-1">Tiểu sử (Bio)</label><textarea id="ep-bio" rows="3" maxlength="160" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 outline-none text-sm"></textarea></div>
-                <div><label class="block text-xs font-bold text-slate-600 mb-1">Đổi ảnh đại diện mới</label><input id="ep-avatar-file" type="file" accept="image/*" class="text-xs text-slate-500"></div>
+                <div><label class="block text-xs font-bold text-slate-600 mb-1">Đổi ảnh đại diện mới (JPG/PNG/WEBP)</label><input id="ep-avatar-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="text-xs text-slate-500"></div>
                 <button type="submit" class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow">Lưu thay đổi</button>
             </form>
         </div>
@@ -817,8 +821,8 @@
         let referralTimer = null;
 
         function openOnboardingModal(gp) {
-            onboardingAvatarUrl = gp.picture || DEFAULT_AVATAR;
-            document.getElementById('ob-avatar-preview').src = onboardingAvatarUrl;
+            onboardingAvatarUrl = '';
+            document.getElementById('ob-avatar-preview').src = DEFAULT_AVATAR;
             document.getElementById('ob-email-note').textContent = `Tài khoản Google: ${gp.email || ''}`;
             document.getElementById('ob-display-name').value = gp.name || '';
             const suggested = (gp.email || 'user').split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 20);
@@ -941,9 +945,15 @@
             document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
             document.getElementById('sidebar-user-name').textContent = currentUser.displayName || currentUser.username;
             document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
+
             const isAdmin = currentUser.role === 'admin';
             document.getElementById('nav-admin-btn').classList.toggle('hidden', !isAdmin);
             document.getElementById('mobile-admin-btn')?.classList.toggle('hidden', !isAdmin);
+
+            // Ẩn nút/tab Tin nhắn riêng nếu tài khoản dưới 16 tuổi
+            const under16 = Boolean(currentUser.isUnder16);
+            document.querySelector('[data-route="/messages"]')?.classList.toggle('hidden', under16);
+            document.querySelector('[data-mroute="/messages"]')?.classList.toggle('hidden', under16);
 
             connectRealtimeSocket();
             refreshBadges();
@@ -952,7 +962,6 @@
             const hashRoute = window.location.hash.replace('#', '');
             navigateTo(hashRoute && hashRoute.startsWith('/') ? hashRoute : '/feed', false);
         }
-
         function connectRealtimeSocket() {
             if (typeof window.io !== 'function') return;
             if (socket && typeof socket.disconnect === 'function') socket.disconnect();
@@ -994,8 +1003,12 @@
                 if (currentRoute === '/admin' && adminTab === 'appeals') renderAdminView();
             });
 
+            socket.on('pending:refresh', () => {
+                if (currentRoute === '/admin' && adminTab === 'pending_posts') renderAdminView();
+            });
+
             socket.on('chat:new', (msg) => {
-                if (!msg) return;
+                if (!msg || !currentUser || currentUser.isUnder16) return;
                 if (msg.senderId && msg.senderId !== currentUser.id) {
                     onlineUserIds.add(msg.senderId);
                 }
@@ -1035,7 +1048,7 @@
             });
 
             socket.on('chat:recalled', (rm) => {
-                if (!rm || !rm.id) return;
+                if (!rm || !rm.id || !currentUser || currentUser.isUnder16) return;
                 const conv = conversationsCache.find(c => c.id === rm.conversationId);
                 if (conv) {
                     const targetMsg = (conv.messages || []).find(m => m.id === rm.id);
@@ -1060,6 +1073,7 @@
             });
 
             socket.on('chat:typing', ({ conversationId, isTyping }) => {
+                if (!currentUser || currentUser.isUnder16) return;
                 if (currentRoute === '/messages' && activeConversationId === conversationId) {
                     const el = document.getElementById('chat-typing-indicator');
                     if (el) {
@@ -1072,6 +1086,7 @@
             });
 
             socket.on('chat:seen', ({ conversationId }) => {
+                if (!currentUser || currentUser.isUnder16) return;
                 const conv = conversationsCache.find(c => c.id === conversationId);
                 if (conv) {
                     let changed = false;
@@ -1105,6 +1120,10 @@
             }
             if (route === '/admin' && currentUser.role !== 'admin') {
                 showToast('Chỉ Quản trị viên mới được truy cập trang này.', 'error');
+                route = '/feed';
+            }
+            if (route === '/messages' && currentUser.isUnder16) {
+                showToast('Tính năng nhắn tin riêng chỉ mở cho thành viên từ 16 tuổi trở lên để bảo vệ an toàn.', 'warning');
                 route = '/feed';
             }
 
@@ -1251,6 +1270,7 @@
                                 </div>
                             `).join('')}
                         </div>
+                        ${composerImages.length > 0 && currentUser.role !== 'admin' ? `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 mb-2"><i class="fa-solid fa-shield-halved mr-1"></i>Bài viết có hình ảnh sẽ được Quản trị viên kiểm duyệt an toàn trước khi hiển thị công khai.</p>` : ''}
                         ${!editPost ? `
                             <div id="${prefix}-poll-builder" class="${composerShowPoll ? 'block' : 'hidden'} my-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
                                 <div class="flex items-center justify-between"><span class="text-xs font-bold text-brand-700"><i class="fa-solid fa-square-poll-vertical mr-1.5"></i>Thăm dò ý kiến (2–4 lựa chọn)</span><button type="button" onclick="toggleComposerPoll('${prefix}', false)" class="text-xs text-rose-500 font-semibold hover:underline">Gỡ Poll</button></div>
@@ -1268,7 +1288,7 @@
                         ` : ''}
                         <div class="pt-3 mt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                             <div class="flex items-center gap-1">
-                                <label class="px-2.5 py-1.5 rounded-xl hover:bg-brand-50 text-brand-600 cursor-pointer text-xs font-semibold flex items-center gap-1.5"><i class="fa-regular fa-image text-base"></i><span class="hidden sm:inline">Ảnh</span><input type="file" accept="image/*" multiple class="hidden" onchange="handleComposerImages('${prefix}', event)"></label>
+                                <label class="px-2.5 py-1.5 rounded-xl hover:bg-brand-50 text-brand-600 cursor-pointer text-xs font-semibold flex items-center gap-1.5"><i class="fa-regular fa-image text-base"></i><span class="hidden sm:inline">Ảnh</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple class="hidden" onchange="handleComposerImages('${prefix}', event)"></label>
                                 ${!editPost ? `<button type="button" onclick="toggleComposerPoll('${prefix}')" class="px-2.5 py-1.5 rounded-xl hover:bg-sunset-500/10 text-sunset-600 text-xs font-semibold flex items-center gap-1.5"><i class="fa-solid fa-square-poll-vertical text-base"></i><span class="hidden sm:inline">Poll</span></button>` : ''}
                                 <select id="${prefix}-visibility" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold outline-none cursor-pointer">
                                     <option value="public" ${visVal === 'public' ? 'selected' : ''}>🌐 Công khai thành viên</option>
@@ -1341,9 +1361,17 @@
                 if (editPostId) {
                     const res = await apiFetch('/api/posts/' + editPostId, { method: 'PUT', body: JSON.stringify({ content, images: composerImages, visibility }) });
                     closeComposeModal();
-                    if (res.post) replacePostCardInDOM(res.post);
-                    else renderCurrentRoute();
-                    showToast('Đã cập nhật bài viết!', 'success');
+                    if (res.pendingReview) {
+                        delete postCache[editPostId];
+                        document.querySelectorAll(`article[data-post-id="${CSS.escape(editPostId)}"]`).forEach(el => el.remove());
+                        showToast(res.message || 'Bài viết có hình ảnh đang chờ Quản trị viên duyệt lại.', 'info');
+                    } else if (res.post) {
+                        replacePostCardInDOM(res.post);
+                        showToast('Đã cập nhật bài viết!', 'success');
+                    } else {
+                        renderCurrentRoute();
+                        showToast('Đã cập nhật bài viết!', 'success');
+                    }
                 } else {
                     let poll = null;
                     if (composerShowPoll) {
@@ -1356,16 +1384,21 @@
                     composerImages = []; composerShowPoll = false; composerPollOptions = ['', ''];
                     if (prefix === 'modal') closeComposeModal();
                     else refreshComposerUI('inline');
-                    showToast('Đã đăng bài viết mới!', 'success');
-                    if (res.post && currentRoute === '/feed' && feedTab === 'for_you') {
-                        const listEl = document.getElementById('feed-posts-list');
-                        if (listEl) {
-                            const hasEmptyPlaceholder = !listEl.querySelector('article');
-                            if (hasEmptyPlaceholder) listEl.innerHTML = buildPostCardHTML(res.post);
-                            else listEl.insertAdjacentHTML('afterbegin', buildPostCardHTML(res.post));
-                        }
+
+                    if (res.pendingReview) {
+                        showToast(res.message || 'Bài viết có hình ảnh đã được gửi tới Quản trị viên duyệt trước khi hiển thị.', 'info');
                     } else {
-                        renderCurrentRoute();
+                        showToast('Đã đăng bài viết mới!', 'success');
+                        if (res.post && currentRoute === '/feed' && feedTab === 'for_you') {
+                            const listEl = document.getElementById('feed-posts-list');
+                            if (listEl) {
+                                const hasEmptyPlaceholder = !listEl.querySelector('article');
+                                if (hasEmptyPlaceholder) listEl.innerHTML = buildPostCardHTML(res.post);
+                                else listEl.insertAdjacentHTML('afterbegin', buildPostCardHTML(res.post));
+                            }
+                        } else {
+                            renderCurrentRoute();
+                        }
                     }
                 }
                 renderRightSidebar();
@@ -1798,7 +1831,7 @@
                             <div class="w-10 h-10 rounded-2xl bg-brand-600 text-white flex items-center justify-center shrink-0"><i class="fa-solid fa-user-plus"></i></div>
                             <div class="text-xs sm:text-sm text-slate-800">
                                 <strong>${escapeHtml(user.displayName)}</strong> đang gửi yêu cầu theo dõi bạn.
-                                <p class="text-xs text-slate-500">Chấp nhận để kết nối và nhắn tin với nhau.</p>
+                                <p class="text-xs text-slate-500">Chấp nhận để kết nối${(!currentUser.isUnder16 && !user.isUnder16) ? ' và nhắn tin với nhau' : ''}.</p>
                             </div>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
@@ -1818,6 +1851,17 @@
                     </div>
                 ` : '';
 
+                let messageBtnHtml = '';
+                if (!isOwn && !currentUser.isUnder16) {
+                    if (user.isUnder16) {
+                        messageBtnHtml = `<button onclick="showToast('Không thể nhắn tin riêng với thành viên dưới 16 tuổi để bảo vệ an toàn.', 'warning')" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-400 text-xs sm:text-sm font-bold cursor-not-allowed"><i class="fa-solid fa-shield-halved mr-1.5"></i>Khóa chat (&lt;16t)</button>`;
+                    } else if (user.canMessage) {
+                        messageBtnHtml = `<button onclick="startChatWith('${user.id}')" class="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm"><i class="fa-regular fa-paper-plane mr-1.5"></i>Nhắn tin</button>`;
+                    } else {
+                        messageBtnHtml = `<button onclick="showToast('Bạn phải theo dõi và chờ người này đồng ý (hoặc chấp nhận theo dõi) mới có thể nhắn tin.', 'warning')" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-400 text-xs sm:text-sm font-bold cursor-not-allowed"><i class="fa-solid fa-lock mr-1.5"></i>Nhắn tin</button>`;
+                    }
+                }
+
                 container.innerHTML = `
                     ${incomingReqBanner}
                     ${ownLockBanner}
@@ -1834,11 +1878,7 @@
                                         <button onclick="logout()" class="px-3.5 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
                                     ` : `
                                         <button onclick="toggleFollow('${user.id}')" class="${getFollowButtonClass(user.followStatus, user.isFollowing)}">${getFollowButtonText(user.followStatus, user.isFollowing)}</button>
-                                        ${user.canMessage ? `
-                                            <button onclick="startChatWith('${user.id}')" class="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm"><i class="fa-regular fa-paper-plane mr-1.5"></i>Nhắn tin</button>
-                                        ` : `
-                                            <button onclick="showToast('Bạn phải theo dõi và chờ người này đồng ý (hoặc chấp nhận theo dõi) mới có thể nhắn tin.', 'warning')" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-400 text-xs sm:text-sm font-bold cursor-not-allowed" title="Cần đồng ý theo dõi để nhắn tin"><i class="fa-solid fa-lock mr-1.5"></i>Nhắn tin</button>
-                                        `}
+                                        ${messageBtnHtml}
                                         <button onclick="blockUser('${user.id}')" title="${user.isBlocked ? 'Bỏ chặn' : 'Chặn'}" class="w-9 h-9 rounded-2xl border border-slate-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center"><i class="fa-solid fa-ban text-sm"></i></button>
                                     `}
                                 </div>
@@ -1849,7 +1889,7 @@
                                 ${user.isProfileLocked ? `<span class="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold"><i class="fa-solid fa-shield-halved mr-1"></i>Đã khóa bảo vệ</span>` : ''}
                             </div>
                             <p class="text-sm text-slate-500 font-medium">@${user.username}</p>
-                            ${canViewContent && user.dob ? `<p class="text-xs text-slate-400 mt-1"><i class="fa-solid fa-cake-candles mr-1.5 text-sunset-400"></i>Sinh ngày: ${escapeHtml(formatDobDisplay(user.dob))}</p>` : ''}
+                            ${isOwn && currentUser.dob ? `<p class="text-xs text-slate-400 mt-1"><i class="fa-solid fa-cake-candles mr-1.5 text-sunset-400"></i>Sinh ngày: ${escapeHtml(formatDobDisplay(currentUser.dob))}</p>` : ''}
                             ${canViewContent ? `
                                 <p class="mt-3 text-sm text-slate-700 leading-relaxed">${escapeHtml(user.bio || '')}</p>
                                 <div class="mt-4 flex items-center gap-6 text-sm"><div><strong class="text-slate-900">${user.followingCount || 0}</strong> <span class="text-slate-500">Đang theo dõi</span></div><div><strong class="text-slate-900">${user.followersCount || 0}</strong> <span class="text-slate-500">Người theo dõi</span></div><div><strong class="text-slate-900">${posts.length}</strong> <span class="text-slate-500">Bài viết</span></div></div>
@@ -1863,7 +1903,7 @@
                             </div>
                         ` : ''}
                     </div>
-                    ${canViewContent ? buildReferralBannerHTML(user) : ''}
+                    ${isOwn ? buildReferralBannerHTML(currentUser) : ''}
                     <div class="space-y-4">${tabHtml}</div>
                 `;
             } catch (err) { container.innerHTML = `<div class="bg-white rounded-3xl p-10 text-center text-slate-500">${escapeHtml(err.message)}</div>`; }
@@ -1880,8 +1920,8 @@
 
         async function acceptFollowRequest(followerId) {
             try {
-                await apiFetch(`/api/users/${encodeURIComponent(followerId)}/follow/accept`, { method: 'POST' });
-                showToast('Đã đồng ý yêu cầu theo dõi! Giờ hai bạn có thể nhắn tin cho nhau.', 'success');
+                const res = await apiFetch(`/api/users/${encodeURIComponent(followerId)}/follow/accept`, { method: 'POST' });
+                showToast(res.canMessage ? 'Đã đồng ý yêu cầu theo dõi! Giờ hai bạn có thể nhắn tin cho nhau.' : 'Đã đồng ý yêu cầu theo dõi!', 'success');
                 refreshBadges();
                 renderRightSidebar();
                 renderCurrentRoute();
@@ -1899,7 +1939,6 @@
         function openEditProfileModal() {
             document.getElementById('ep-name').value = currentUser.displayName || '';
             document.getElementById('ep-dob').value = currentUser.dob || '';
-            document.getElementById('ep-dob').max = new Date().toISOString().split('T')[0];
             document.getElementById('ep-bio').value = currentUser.bio || '';
             document.getElementById('ep-avatar-file').value = '';
             const m = document.getElementById('edit-profile-modal');
@@ -1909,14 +1948,13 @@
         async function saveProfileChanges(e) {
             e.preventDefault();
             try {
-                let avatar = currentUser.avatar;
+                let avatar = (currentUser.avatar && !String(currentUser.avatar).startsWith('data:image/svg')) ? currentUser.avatar : '';
                 const fileInput = document.getElementById('ep-avatar-file');
                 if (fileInput.files.length > 0) { const urls = await uploadFilesToServer(fileInput.files); if (urls[0]) avatar = urls[0]; }
                 const res = await apiFetch('/api/users/me/profile', {
                     method: 'PUT',
                     body: JSON.stringify({
                         displayName: document.getElementById('ep-name').value.trim(),
-                        dob: document.getElementById('ep-dob').value.trim(),
                         bio: document.getElementById('ep-bio').value.trim(),
                         avatar
                     })
@@ -1962,7 +2000,7 @@
             updateNotifBadgeUI(res.unreadCount || 0);
 
             let list = notificationsCache;
-            if (notifTab === 'interaction') list = list.filter(n => ['like', 'comment', 'repost', 'mention'].includes(n.type));
+            if (notifTab === 'interaction') list = list.filter(n => ['like', 'comment', 'repost', 'mention', 'info'].includes(n.type));
             if (notifTab === 'connection') list = list.filter(n => ['follow', 'follow_request', 'follow_accepted'].includes(n.type));
 
             const iconMap = {
@@ -1972,7 +2010,8 @@
                 mention: '<i class="fa-solid fa-at text-sunset-500"></i>',
                 follow: '<i class="fa-solid fa-user-plus text-sky-600"></i>',
                 follow_request: '<i class="fa-solid fa-user-clock text-amber-500"></i>',
-                follow_accepted: '<i class="fa-solid fa-user-check text-emerald-600"></i>'
+                follow_accepted: '<i class="fa-solid fa-user-check text-emerald-600"></i>',
+                info: '<i class="fa-solid fa-shield-check text-brand-600"></i>'
             };
 
             container.innerHTML = `
@@ -2108,6 +2147,22 @@
 
         async function renderMessagesView(preserveInput = false) {
             const container = document.getElementById('view-messages');
+            if (currentUser.isUnder16) {
+                container.innerHTML = `
+                    <div class="bg-white rounded-3xl border border-amber-200 p-8 sm:p-10 text-center space-y-3 shadow-sm">
+                        <div class="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto text-3xl border border-amber-100">
+                            <i class="fa-solid fa-shield-heart"></i>
+                        </div>
+                        <h2 class="font-display font-bold text-xl text-slate-900">Bảo vệ an toàn lứa tuổi dưới 16</h2>
+                        <p class="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                            Tính năng nhắn tin riêng 1-1 chỉ mở cho thành viên từ 16 tuổi trở lên. Bạn vẫn có thể tham quan, đăng bài và bình luận công khai bình thường nhé!
+                        </p>
+                        <button onclick="navigateTo('/feed')" class="px-5 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold shadow">Quay lại Bảng tin</button>
+                    </div>
+                `;
+                return;
+            }
+
             const prevInputVal = preserveInput ? (document.getElementById('chat-text-input')?.value || '') : '';
             const wasFocused = preserveInput && document.activeElement?.id === 'chat-text-input';
 
@@ -2143,7 +2198,7 @@
                                 <h2 class="font-display font-bold text-lg text-slate-900">Tin nhắn bạn bè</h2>
                                 <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 text-[11px] font-bold">${acceptedContactsCache.length} kết nối</span>
                             </div>
-                            <p class="text-[11px] text-slate-500">Chỉ hiển thị những người đã đồng ý theo dõi nhau.</p>
+                            <p class="text-[11px] text-slate-500">Chỉ hiển thị bạn bè từ 16 tuổi trở lên đã đồng ý theo dõi nhau.</p>
                         </div>
                         <div class="flex-1 overflow-y-auto divide-y divide-slate-50">
                             ${conversationsCache.length === 0 && unstartedContacts.length === 0 ? `
@@ -2187,7 +2242,7 @@
                             <div class="p-3 bg-white border-t border-slate-100 shrink-0 relative">
                                 <div id="chat-emoji-picker" class="hidden absolute bottom-16 left-3 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 flex gap-1.5 z-20">${['😄', '❤️', '🔥', '👍', '🎉', '🌿', '☕', '🥰'].map(em => `<button type="button" onclick="appendChatEmoji('${em}')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-lg">${em}</button>`).join('')}</div>
                                 <form onsubmit="sendChatMessage(event)" class="flex items-center gap-2">
-                                    <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0"><i class="fa-regular fa-image"></i><input type="file" accept="image/*" class="hidden" onchange="sendChatImage(event)"></label>
+                                    <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendChatImage(event)"></label>
                                     <button type="button" onclick="document.getElementById('chat-emoji-picker').classList.toggle('hidden')" class="w-9 h-9 rounded-xl hover:bg-slate-100 text-sunset-500 flex items-center justify-center shrink-0"><i class="fa-regular fa-face-smile"></i></button>
                                     <input id="chat-text-input" type="text" value="${escapeHtml(prevInputVal)}" oninput="emitTypingEvent('${activeConv.id}')" placeholder="Nhắn tin..." class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
                                     <button type="submit" class="w-10 h-10 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shrink-0 shadow"><i class="fa-solid fa-paper-plane text-sm"></i></button>
@@ -2338,13 +2393,14 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
 
-        // ==================== ADMIN DASHBOARD (4 TABS) ====================
+        // ==================== ADMIN DASHBOARD (5 TABS GỒM BÀI CÓ ẢNH CHỜ DUYỆT) ====================
         async function renderAdminView() {
             const container = document.getElementById('view-admin');
             const isMother = Boolean(currentUser.isMotherAdmin);
 
-            const [repRes, usersRes, appealsRes, subRes, refRes] = await Promise.all([
+            const [repRes, pendingPostsRes, usersRes, appealsRes, subRes, refRes] = await Promise.all([
                 apiFetch('/api/admin/reports'),
+                adminTab === 'pending_posts' ? apiFetch('/api/admin/pending-posts').catch(() => ({ posts: [] })) : Promise.resolve({ posts: [] }),
                 adminTab === 'users' ? apiFetch(`/api/admin/users?status=${encodeURIComponent(adminUserStatusFilter)}&q=${encodeURIComponent(adminUserSearchQ)}`).catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
                 (isMother && adminTab === 'appeals') ? apiFetch('/api/admin/appeals').catch(() => ({ appeals: [] })) : Promise.resolve({ appeals: [] }),
                 (isMother && adminTab === 'admins_refs') ? apiFetch('/api/admin/sub-admins').catch(() => ({ motherAdmins: [], subAdmins: [] })) : Promise.resolve({ motherAdmins: [], subAdmins: [] }),
@@ -2353,17 +2409,56 @@
 
             const reports = Array.isArray(repRes.reports) ? repRes.reports : [];
             const stats = repRes.stats || {};
+            const pendingPosts = Array.isArray(pendingPostsRes.posts) ? pendingPostsRes.posts : [];
             const adminUsers = Array.isArray(usersRes.users) ? usersRes.users : [];
             const appeals = Array.isArray(appealsRes.appeals) ? appealsRes.appeals : [];
             const motherAdmins = Array.isArray(subRes.motherAdmins) ? subRes.motherAdmins : [];
             const subAdmins = Array.isArray(subRes.subAdmins) ? subRes.subAdmins : [];
             const referrals = Array.isArray(refRes.referrals) ? refRes.referrals : [];
 
-            document.getElementById('nav-admin-badge').textContent = stats.pendingCount || 0;
+            document.getElementById('nav-admin-badge').textContent = (stats.pendingCount || 0) + (stats.pendingPostsCount || 0);
 
             let bodyHtml = '';
 
-            if (adminTab === 'reports') {
+            if (adminTab === 'pending_posts') {
+                bodyHtml = `
+                    <div class="space-y-3">
+                        ${pendingPosts.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Không có bài viết chứa hình ảnh nào đang chờ duyệt.</div>` : ''}
+                        ${pendingPosts.map(p => {
+                            const pa = safeAuthor(p.author);
+                            const imgs = Array.isArray(p.images) ? p.images : [];
+                            return `
+                                <div class="bg-white rounded-3xl border border-amber-200 p-5 shadow-sm space-y-3">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <img src="${pa.avatar}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
+                                            <div class="min-w-0">
+                                                <div class="flex items-center gap-1.5 flex-wrap">
+                                                    <span class="font-bold text-sm text-slate-900">${escapeHtml(pa.displayName)}</span>
+                                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${pa.isUnder16 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">${pa.isUnder16 ? '&lt; 16 tuổi' : '≥ 16 tuổi'}</span>
+                                                </div>
+                                                <div class="text-xs text-slate-500 truncate">@${escapeHtml(pa.username)} ${pa.email ? '• ' + escapeHtml(pa.email) : ''} • ${timeAgo(p.createdAt)}</div>
+                                            </div>
+                                        </div>
+                                        <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Chờ duyệt ảnh</span>
+                                    </div>
+                                    ${p.content ? `<div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800 whitespace-pre-line break-words">${escapeHtml(p.content)}</div>` : ''}
+                                    ${imgs.length > 0 ? `
+                                        <div class="grid ${imgs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2">
+                                            ${imgs.map(img => `<div onclick="openLightbox('${img}')" class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 cursor-zoom-in max-h-72"><img src="${img}" class="w-full h-full object-cover"></div>`).join('')}
+                                        </div>
+                                    ` : ''}
+                                    <div class="flex flex-wrap gap-2 pt-2">
+                                        <button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'approve')" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Duyệt hiển thị</button>
+                                        <button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'reject')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"><i class="fa-solid fa-trash-can mr-1"></i>Từ chối &amp; Xóa</button>
+                                        ${!pa.isMotherAdmin ? `<button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'ban_user')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i class="fa-solid fa-user-lock mr-1"></i>Xóa &amp; Khóa TK</button>` : ''}
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            } else if (adminTab === 'reports') {
                 bodyHtml = `
                     <div class="space-y-3">
                         ${reports.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có báo cáo vi phạm nào.</div>` : ''}
@@ -2412,6 +2507,7 @@
                                             <div class="flex flex-wrap items-center gap-1.5">
                                                 <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</span>
                                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${escapeHtml(u.badge)}</span>
+                                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.isUnder16 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">${u.isUnder16 ? '&lt; 16t' : '≥ 16t'}</span>
                                                 ${u.pendingDeletion ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Chờ xóa (${escapeHtml(u.untilFormatted)})</span>`
                                                     : (u.isLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">${u.permanentBan ? 'Khóa vĩnh viễn' : 'Khóa ' + escapeHtml(u.durationText)}</span>` : '')}
                                             </div>
@@ -2528,8 +2624,9 @@
                 <div class="bg-gradient-to-r from-indigo-600 to-brand-600 text-white rounded-3xl p-6 shadow-md">
                     <span class="px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-bold uppercase tracking-wider">${escapeHtml(currentUser.badge)}</span>
                     <h2 class="font-display font-extrabold text-2xl mt-2">Quản trị &amp; Kiểm duyệt An toàn</h2>
-                    <div class="grid grid-cols-3 gap-3 mt-4 text-center">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-center">
                         <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.pendingCount || 0}</div><div class="text-[11px]">Báo cáo chờ duyệt</div></div>
+                        <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.pendingPostsCount || 0}</div><div class="text-[11px]">Ảnh chờ duyệt</div></div>
                         <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.hiddenPostsCount || 0}</div><div class="text-[11px]">Bài đã ẩn</div></div>
                         <div class="bg-white/15 rounded-2xl p-3"><div class="text-xl font-extrabold">${stats.bannedUsersCount || 0}</div><div class="text-[11px]">TK đang bị khóa</div></div>
                     </div>
@@ -2537,12 +2634,30 @@
 
                 <div class="bg-white rounded-2xl border border-slate-200/80 p-1.5 shadow-sm flex flex-wrap gap-1 text-xs sm:text-sm font-bold">
                     <button onclick="adminTab='reports'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'reports' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Báo cáo</button>
-                    <button onclick="adminTab='users'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'users' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Quản lý tài khoản</button>
+                    <button onclick="adminTab='pending_posts'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'pending_posts' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Duyệt ảnh (${stats.pendingPostsCount || 0})</button>
+                    <button onclick="adminTab='users'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'users' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Quản lý TK</button>
                     ${isMother ? `<button onclick="adminTab='appeals'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'appeals' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Kháng cự</button>` : ''}
                     ${isMother ? `<button onclick="adminTab='admins_refs'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'admins_refs' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">QTV &amp; Mã GT</button>` : ''}
                 </div>
                 ${bodyHtml}
             `;
+        }
+
+        async function handlePendingPostAction(postId, action) {
+            if (action === 'ban_user' && !confirm('Xác nhận xóa bài viết này và khóa vĩnh viễn tài khoản người đăng?')) return;
+            try {
+                await apiFetch(`/api/admin/pending-posts/${encodeURIComponent(postId)}/action`, {
+                    method: 'POST',
+                    body: JSON.stringify({ action })
+                });
+                showToast(
+                    action === 'approve'
+                        ? 'Đã duyệt bài viết hiển thị công khai!'
+                        : (action === 'ban_user' ? 'Đã xóa bài viết và khóa tài khoản vi phạm!' : 'Đã từ chối và xóa bài viết.'),
+                    'success'
+                );
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
 
         async function unlockUserAccount(userId) {
@@ -2651,6 +2766,14 @@
         }
         async function refreshBadges() {
             try {
+                if (currentUser && currentUser.isUnder16) {
+                    const notifs = await apiFetch('/api/notifications');
+                    updateNotifBadgeUI(notifs.unreadCount || 0);
+                    conversationsCache = [];
+                    acceptedContactsCache = [];
+                    updateMsgBadgeFromCache();
+                    return;
+                }
                 const [notifs, convs] = await Promise.all([apiFetch('/api/notifications'), apiFetch('/api/conversations')]);
                 updateNotifBadgeUI(notifs.unreadCount || 0);
                 conversationsCache = Array.isArray(convs.conversations) ? convs.conversations : [];
@@ -2723,7 +2846,7 @@
 
         <div>
             <h4 class="font-bold text-slate-900 mb-1">Điều 1. Giới thiệu và Chấp thuận điều khoản</h4>
-            <p><strong>Nhịp sống Đồng Nai</strong> là mạng xã hội kết nối cộng đồng người trẻ tại Biên Hòa, Long Khánh và các huyện, thị thuộc tỉnh Đồng Nai nhằm chia sẻ khoảnh khắc, đánh giá địa điểm, ẩm thực, thảo luận chủ đề địa phương và kết bạn.</p>
+            <p><strong>Nhịp sống Đồng Nai</strong> là mạng xã hội kết nối cộng đồng nhằm chia sẻ khoảnh khắc, kiến thức văn hóa, địa điểm, ẩm thực và kết bạn an toàn.</p>
             <p class="mt-1">Khi bạn nhấn nút <em>"Tiếp tục với Google"</em>, hoàn tất bước thiết lập hồ sơ lần đầu hoặc cài đặt và sử dụng ứng dụng PWA Cộng Đồng NSĐN, bạn xác nhận đã đọc, hiểu và đồng ý chịu sự ràng buộc của toàn bộ Điều khoản sử dụng này.</p>
         </div>
 
@@ -2731,74 +2854,49 @@
             <h4 class="font-bold text-slate-900 mb-1">Điều 2. Tài khoản thành viên thật và Thiết lập hồ sơ</h4>
             <ul class="list-disc pl-5 space-y-1">
                 <li><strong>Xác thực Google:</strong> Nền tảng chỉ cho phép đăng nhập thông qua tài khoản Google thật (OAuth 2.0) nhằm hạn chế tài khoản ảo, bot và hành vi lừa đảo.</li>
-                <li><strong>Thông tin định danh:</strong> Bạn tự chịu trách nhiệm về tính trung thực của Tên hiển thị, <strong>@username</strong> (3–24 ký tự viết liền không dấu), Ngày tháng năm sinh, Tiểu sử (Bio) và Ảnh đại diện tải lên.</li>
+                <li><strong>Thông tin định danh:</strong> Bạn tự chịu trách nhiệm về tính trung thực của Tên hiển thị, <strong>@username</strong> (3–24 ký tự viết liền không dấu), Ngày tháng năm sinh (được cố định sau khi đăng ký để bảo vệ độ tuổi), Tiểu sử (Bio) và Ảnh đại diện tải lên.</li>
                 <li><strong>Không mạo danh:</strong> Nghiêm cấm sử dụng tên, ảnh đại diện hoặc @username gây nhầm lẫn với cá nhân khác, người nổi tiếng, cơ quan nhà nước hoặc Ban Quản Trị hệ thống.</li>
-                <li><strong>Bảo mật phiên truy cập:</strong> Bạn có trách nhiệm tự bảo vệ thiết bị và tài khoản Google của mình. Mọi hành động phát sinh từ phiên đăng nhập hợp lệ được xem là hành động của chính chủ tài khoản.</li>
             </ul>
         </div>
 
         <div>
             <h4 class="font-bold text-slate-900 mb-1">Điều 3. Mã giới thiệu và Phân hạng tài khoản</h4>
             <ul class="list-disc pl-5 space-y-1">
-                <li>Trong quá trình thiết lập hồ sơ lần đầu, bạn có thể nhập <strong>Mã giới thiệu</strong> (không bắt buộc) do Quản trị viên Mẹ phát hành để ghi nhận người giới thiệu, phân loại tài khoản (Tài khoản Thường hoặc Tài khoản Cao cấp) và hưởng đặc quyền tương ứng.</li>
-                <li>Nghiêm cấm hành vi mua bán, trao đổi trái phép, giả mạo hoặc lợi dụng mã giới thiệu để trục lợi, phá hoại cộng đồng. Ban Quản Trị có quyền thu hồi mã hoặc điều chỉnh đặc quyền nếu phát hiện gian lận.</li>
+                <li>Trong quá trình thiết lập hồ sơ lần đầu, bạn có thể nhập <strong>Mã giới thiệu</strong> (không bắt buộc) do Quản trị viên Mẹ phát hành để ghi nhận người giới thiệu, phân loại tài khoản và hưởng đặc quyền tương ứng.</li>
+                <li>Nghiêm cấm hành vi mua bán, trao đổi trái phép hoặc lợi dụng mã giới thiệu để trục lợi, phá hoại cộng đồng.</li>
             </ul>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Tương tác cộng đồng</h4>
-            <p>Bạn hoàn toàn chịu trách nhiệm trước pháp luật và cộng đồng về mọi nội dung mình tạo ra, bao gồm: bài viết văn bản, hình ảnh (tối đa 4 ảnh/bài), bảng thăm dò ý kiến (Poll 2–4 lựa chọn), thẻ <strong>#hashtag</strong>, lượt nhắc tên <strong>@username</strong>, bình luận, trả lời bình luận và bài chia sẻ lại (Repost).</p>
-            <p class="mt-1 font-semibold text-slate-800">Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Kiểm duyệt nghiêm ngặt</h4>
+            <p>Mọi bài viết, bình luận, hồ sơ và tin nhắn của tất cả thành viên (bao gồm cả dưới 16 tuổi và từ 16 tuổi trở lên) đều được kiểm duyệt nghiêm ngặt. Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
             <ul class="list-disc pl-5 space-y-1 mt-1">
-                <li><strong>Spam và Quảng cáo rác:</strong> Đăng lặp lại nội dung hàng loạt, rải link lừa đảo, cá độ, tín dụng đen, bán hàng đa cấp hoặc quảng cáo trái phép.</li>
-                <li><strong>Ngôn từ thù ghét và Xúc phạm:</strong> Kỳ thị vùng miền, tôn giáo, giới tính, ngoại hình; lăng mạ, bôi nhọ danh dự, nhân phẩm của thành viên khác.</li>
-                <li><strong>Thông tin sai sự thật:</strong> Bịa đặt tin giả gây hoang mang dư luận tại Đồng Nai, xuyên tạc sự kiện hoặc vu khống tổ chức, cá nhân.</li>
-                <li><strong>Quấy rối và Đe dọa:</strong> Nhắn tin, bình luận đeo bám, đe dọa, tống tiền hoặc phát tán thông tin riêng tư của người khác khi chưa được phép.</li>
-                <li><strong>Nội dung vi phạm pháp luật:</strong> Hình ảnh đồi trụy, bạo lực cực đoan, chất cấm, vũ khí hoặc xâm phạm bản quyền, an ninh quốc gia theo pháp luật Việt Nam.</li>
+                <li><strong>Spam, kí tự độc hại và lách luật:</strong> Đăng lặp lại nội dung, dùng kí tự ẩn/Zalgo phá giao diện hoặc cố tình viết biến thể từ ngữ thô tục.</li>
+                <li><strong>Ngôn từ thù ghét, gạ gẫm, tự hại và 18+:</strong> Kỳ thị, xúc phạm, quấy rối, nội dung nhạy cảm 18+, bạo lực hoặc chia sẻ trái phép số điện thoại, đường dẫn ngoài nguy hiểm.</li>
+                <li><strong>Tệp ảnh giả mạo:</strong> Chỉ chấp nhận ảnh hợp lệ (JPG, PNG, WEBP, GIF); nghiêm cấm tải lên tệp mã độc hoặc hình ảnh vi phạm thuần phong mỹ tục.</li>
             </ul>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 5. Quyền riêng tư bài viết, Kết nối theo dõi và Nhắn tin</h4>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 5. Quyền riêng tư bài viết, Bảo vệ dưới 16 tuổi và Nhắn tin</h4>
             <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Chế độ hiển thị bài viết:</strong> Bạn có quyền chọn đăng bài ở chế độ <em>Công khai thành viên</em> hoặc <em>Chỉ người theo dõi</em>; đồng thời có thể ghim bài viết lên trang cá nhân, ghim bình luận, chỉnh sửa, xóa bài hoặc thu hồi bình luận của mình.</li>
-                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Khi kích hoạt tính năng này, chỉ những tài khoản đã được bạn đồng ý theo dõi mới có thể xem bài viết, hình ảnh và thông tin chi tiết trên trang cá nhân của bạn.</li>
-                <li><strong>Kết nối và Nhắn tin Realtime:</strong> Tính năng nhắn tin trực tiếp (văn bản, hình ảnh, biểu tượng cảm xúc) chỉ mở giữa hai thành viên đã gửi và đồng ý yêu cầu theo dõi nhau. Bạn có quyền thu hồi tin nhắn đã gửi hoặc sử dụng tính năng <strong>Chặn</strong> bất kỳ lúc nào để ngừng mọi tương tác.</li>
+                <li><strong>Bảo vệ lứa tuổi dưới 16:</strong> Để đảm bảo an toàn tuyệt đối, tính năng nhắn tin riêng 1-1 bị khóa đối với tài khoản dưới 16 tuổi (cả chiều gửi và chiều nhận). Thành viên dưới 16 tuổi vẫn được tham quan, đăng bài và thảo luận công khai dưới sự bảo vệ của bộ lọc an toàn.</li>
+                <li><strong>Nhắn tin riêng cho thành viên từ 16 tuổi trở lên:</strong> Chỉ mở giữa hai thành viên đều từ 16 tuổi trở lên và đã đồng ý yêu cầu theo dõi nhau; mọi tin nhắn vẫn chịu kiểm duyệt tự động và có thể thu hồi tức thì.</li>
+                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Khi kích hoạt, chỉ người đã đồng ý theo dõi mới xem được bài viết và thông tin chi tiết của bạn.</li>
             </ul>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 6. Quyền sở hữu trí tuệ</h4>
-            <p>Bạn giữ nguyên quyền sở hữu đối với hình ảnh và bài viết do mình sáng tác. Tuy nhiên, khi đăng tải ở chế độ công khai thành viên trên Nhịp sống Đồng Nai, bạn cấp cho nền tảng quyền lưu trữ, hiển thị, phân phối lại trong bảng tin, mục Khám phá và cho phép các thành viên khác tương tác (thích, bình luận, chia sẻ lại, lưu bài) theo đúng thiết lập hiển thị bạn đã chọn.</p>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 7. Báo cáo vi phạm, Kiểm duyệt và Xử lý tài khoản</h4>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 6. Tiền kiểm hình ảnh và Xử lý vi phạm</h4>
             <ul class="list-disc pl-5 space-y-1">
-                <li>Thành viên được khuyến khích sử dụng nút <strong>Báo cáo vi phạm</strong> (Spam, Ngôn từ thù ghét, Tin sai sự thật, Quấy rối) để thông báo cho Ban Quản Trị.</li>
-                <li>Quản trị viên (bao gồm Quản trị viên Mẹ và Quản trị viên Con được ủy quyền) có quyền xem xét báo cáo, ẩn hoặc xóa bài viết vi phạm mà không cần báo trước.</li>
-                <li>Tùy mức độ vi phạm, Ban Quản Trị có thể <strong>Khóa tài khoản có thời hạn</strong> (theo phút, giờ, ngày hoặc tháng) hoặc <strong>Khóa vĩnh viễn</strong> kèm lý do rõ ràng. Trong thời gian bị khóa, bài viết của tài khoản sẽ bị ẩn khỏi cộng đồng và quyền truy cập bị tạm ngưng.</li>
-                <li>Đối với hành vi vi phạm đặc biệt nghiêm trọng, Quản trị viên Mẹ có quyền xóa vĩnh viễn tài khoản và toàn bộ dữ liệu liên quan khỏi hệ thống.</li>
+                <li>Bài viết chứa hình ảnh có thể được đưa vào hàng chờ để Quản trị viên kiểm duyệt trước khi hiển thị công khai.</li>
+                <li>Tùy mức độ vi phạm, hệ thống và Ban Quản Trị có thể từ chối nội dung, khóa tài khoản có thời hạn hoặc khóa vĩnh viễn. Người dùng bị khóa có quyền sử dụng nút <strong>Kháng cự (Chat với QTV)</strong> để giải trình trực tiếp với Quản trị viên Mẹ.</li>
             </ul>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 8. Cơ chế Kháng cự trực tuyến</h4>
-            <p>Nếu cho rằng tài khoản của mình bị khóa nhầm hoặc muốn giải trình khắc phục, khi đăng nhập vào màn hình thông báo khóa, bạn có thể nhấn nút <strong>Kháng cự (Chat với QTV)</strong> để trao đổi trực tiếp với Quản trị viên Mẹ. Mọi quyết định cuối cùng về việc mở khóa hoặc giữ nguyên hình phạt thuộc về Quản trị viên Mẹ dựa trên mức độ thành khẩn và bằng chứng thực tế.</p>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 9. Tự xóa tài khoản và Thời gian chờ 5 ngày</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li>Bạn có toàn quyền yêu cầu tự xóa tài khoản tại Trang cá nhân (ngoại trừ tài khoản Quản trị viên Mẹ được bảo vệ vận hành hệ thống).</li>
-                <li>Khi xác nhận xóa, tài khoản và toàn bộ bài viết của bạn được đưa vào trạng thái <strong>chờ xóa trong 5 ngày</strong> và tạm ẩn ngay lập tức khỏi cộng đồng.</li>
-                <li>Nếu bạn đổi ý và đăng nhập lại bằng đúng tài khoản Google trong vòng 5 ngày, yêu cầu xóa sẽ tự động bị hủy và dữ liệu được khôi phục nguyên vẹn. Sau đủ 5 ngày không có lượt đăng nhập lại, hệ thống sẽ xóa vĩnh viễn toàn bộ dữ liệu và không thể khôi phục.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 10. Giới hạn trách nhiệm và Thay đổi điều khoản</h4>
-            <p>Nhịp sống Đồng Nai là nền tảng trung gian kết nối cộng đồng; chúng tôi không bảo đảm tính chính xác tuyệt đối của mọi thông tin, đánh giá quán ăn hoặc giao dịch tự phát giữa các thành viên. Ban Quản Trị có quyền cập nhật Điều khoản sử dụng theo sự phát triển của nền tảng và sẽ công bố phiên bản mới ngay tại cổng đăng nhập.</p>
+            <h4 class="font-bold text-slate-900 mb-1">Điều 7. Tự xóa tài khoản và Thời gian chờ 5 ngày</h4>
+            <p>Bạn có quyền yêu cầu tự xóa tài khoản tại Trang cá nhân (chờ xóa 5 ngày, tự động khôi phục nếu đăng nhập lại trước 5 ngày; quá 5 ngày dữ liệu sẽ bị xóa vĩnh viễn).</p>
         </div>
     `;
 
@@ -2806,81 +2904,26 @@
         <p class="text-xs text-slate-400">Phiên bản 2026 • Minh bạch về thu thập, sử dụng và bảo vệ dữ liệu trên Nhịp sống Đồng Nai.</p>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">1. Phạm vi và Nguyên tắc bảo mật</h4>
-            <p>Chính sách bảo mật này giải thích cách <strong>Nhịp sống Đồng Nai</strong> (và ứng dụng PWA Cộng Đồng NSĐN) thu thập, lưu trữ, xử lý và bảo vệ thông tin cá nhân của bạn. Chúng tôi cam kết chỉ thu thập những dữ liệu thực sự cần thiết để vận hành mạng xã hội an toàn, minh bạch và nói không với việc bán dữ liệu người dùng.</p>
+            <h4 class="font-bold text-slate-900 mb-1">1. Nguyên tắc bảo mật và Bảo vệ trẻ em</h4>
+            <p>Chúng tôi cam kết bảo vệ dữ liệu cá nhân của mọi thành viên, đặc biệt là trẻ em dưới 16 tuổi. Nền tảng <strong>không</strong> lưu trữ ảnh khuôn mặt sinh trắc học, <strong>không</strong> yêu cầu ảnh giấy tờ tùy thân và <strong>không</strong> công khai địa chỉ Gmail hay ngày sinh chính xác của bạn ra cộng đồng.</p>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">2. Các loại dữ liệu chúng tôi thu thập</h4>
+            <h4 class="font-bold text-slate-900 mb-1">2. Dữ liệu chúng tôi thu thập</h4>
             <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Dữ liệu xác thực từ Google OAuth 2.0:</strong> Mã định danh Google, địa chỉ Gmail, họ tên và ảnh đại diện mặc định từ hồ sơ Google của bạn. Hệ thống tuyệt đối <strong>không</strong> truy cập hay lưu trữ mật khẩu tài khoản Google của bạn.</li>
-                <li><strong>Dữ liệu hồ sơ bạn tự cung cấp:</strong> Tên hiển thị, tên người dùng duy nhất (<strong>@username</strong>), ngày tháng năm sinh, tiểu sử (Bio), ảnh đại diện tải lên và mã giới thiệu (nếu bạn nhập khi đăng ký).</li>
-                <li><strong>Dữ liệu nội dung và tương tác:</strong> Nội dung bài viết, hình ảnh tải lên máy chủ, câu hỏi và lựa chọn bình chọn (Poll), phiếu bầu chọn, bình luận, lượt thích, chia sẻ lại (Repost), bài viết đã lưu và bài viết/bình luận được ghim.</li>
-                <li><strong>Dữ liệu kết nối và nhắn tin Realtime:</strong> Danh sách người theo dõi, yêu cầu theo dõi đang chờ duyệt, danh sách tài khoản đã chặn, nội dung tin nhắn văn bản/hình ảnh, thời gian gửi/thu hồi, trạng thái trực tuyến (Online/Ngoại tuyến), trạng thái đang nhập và đã xem.</li>
-                <li><strong>Dữ liệu an toàn và kiểm duyệt:</strong> Nội dung đơn báo cáo vi phạm, lý do và thời hạn khóa tài khoản, lịch sử xử lý của Quản trị viên và nội dung trao đổi trong mục Kháng cự.</li>
+                <li><strong>Xác thực Google OAuth 2.0:</strong> Mã định danh Google và địa chỉ Gmail để đăng nhập an toàn (không truy cập mật khẩu Google của bạn và không tự động lấy ảnh mặt từ tài khoản Google).</li>
+                <li><strong>Hồ sơ tự nhập:</strong> Tên hiển thị, @username, ngày tháng năm sinh (chỉ dùng nội bộ để phân loại quyền nhắn tin an toàn theo lứa tuổi), tiểu sử và ảnh đại diện bạn tự chọn tải lên.</li>
+                <li><strong>Nội dung tương tác &amp; kiểm duyệt:</strong> Bài viết, hình ảnh, bình luận, tin nhắn (từ 16 tuổi trở lên), báo cáo vi phạm và lịch sử xử lý an toàn.</li>
             </ul>
         </div>
 
         <div>
-            <h4 class="font-bold text-slate-900 mb-1">3. Mục đích sử dụng dữ liệu</h4>
+            <h4 class="font-bold text-slate-900 mb-1">3. Bảo vệ kỹ thuật</h4>
             <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Xác thực và Cá nhân hóa:</strong> Duy trì phiên đăng nhập an toàn, hiển thị trang cá nhân, phân hạng đặc quyền từ mã giới thiệu và gợi ý thành viên/chủ đề phù hợp.</li>
-                <li><strong>Vận hành tương tác thời gian thực:</strong> Gửi thông báo tức thì khi có lượt thích, bình luận, nhắc tên, yêu cầu theo dõi mới hoặc tin nhắn mới qua kết nối Realtime.</li>
-                <li><strong>Bảo vệ an toàn cộng đồng:</strong> Phát hiện spam, xử lý báo cáo vi phạm, thực thi lệnh khóa/mở khóa tài khoản và tiếp nhận giải quyết kháng cự.</li>
-                <li><strong>Cải thiện hiệu năng hệ thống:</strong> Tối ưu hóa tốc độ tải bảng tin, tìm kiếm thành viên, #hashtag và trải nghiệm cài đặt PWA trên điện thoại, máy tính.</li>
+                <li>Phiên đăng nhập dùng Cookie <code>HttpOnly</code> có chữ ký HMAC-SHA256 chống giả mạo.</li>
+                <li>Mọi tệp ảnh tải lên đều được kiểm tra chữ ký định dạng thật (Magic Bytes) và phục vụ kèm chính sách ngăn chặn mã độc thực thi.</li>
+                <li>Bạn có quyền khóa trang cá nhân, chặn người dùng, thu hồi tin nhắn/bình luận và yêu cầu xóa toàn bộ dữ liệu bất cứ lúc nào.</li>
             </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">4. Công cụ tự kiểm soát quyền riêng tư của bạn</h4>
-            <p>Nền tảng cung cấp cho bạn quyền chủ động kiểm soát phạm vi hiển thị thông tin:</p>
-            <ul class="list-disc pl-5 space-y-1 mt-1">
-                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Ẩn toàn bộ bài viết, hình ảnh, lượt thích và thông tin chi tiết (như ngày sinh, tiểu sử) khỏi người lạ; chỉ hiển thị với người đã được bạn đồng ý theo dõi.</li>
-                <li><strong>Giới hạn đối tượng đọc bài:</strong> Chọn chế độ <em>Công khai thành viên</em> hoặc <em>Chỉ người theo dõi</em> cho từng bài viết.</li>
-                <li><strong>Kiểm soát kết nối và hội thoại:</strong> Chấp nhận hoặc từ chối yêu cầu theo dõi; chặn/bỏ chặn người dùng; thu hồi bình luận hoặc thu hồi tin nhắn đã gửi bất kỳ lúc nào.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">5. Biện pháp bảo vệ và An toàn kỹ thuật</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Cookie HttpOnly:</strong> Phiên đăng nhập và mọi yêu cầu tới API máy chủ đều được xác thực qua Cookie <code>HttpOnly</code>, giúp ngăn chặn mã độc phía trình duyệt đọc trộm thông tin phiên.</li>
-                <li><strong>Phân quyền quản trị nghiêm ngặt:</strong> Dữ liệu nhạy cảm như quản lý tài khoản, mã giới thiệu và xử lý kháng cự được tách biệt phân quyền rõ ràng, chỉ Quản trị viên có thẩm quyền mới được phép thao tác.</li>
-                <li><strong>Kiểm tra quyền trước khi trả dữ liệu:</strong> Máy chủ luôn xác minh quan hệ theo dõi, trạng thái chặn và trạng thái khóa tài khoản trước khi hiển thị bài viết hoặc cho phép nhắn tin.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">6. Chia sẻ và Tiết lộ thông tin</h4>
-            <p>Chúng tôi <strong>không</strong> bán, cho thuê hoặc chia sẻ địa chỉ Gmail và dữ liệu cá nhân của bạn cho bất kỳ bên thứ ba nào vì mục đích quảng cáo hay thương mại. Thông tin chỉ có thể được cung cấp trong các trường hợp bắt buộc sau:</p>
-            <ul class="list-disc pl-5 space-y-1 mt-1">
-                <li>Có yêu cầu hợp pháp bằng văn bản từ cơ quan nhà nước có thẩm quyền theo quy định của pháp luật Việt Nam.</li>
-                <li>Cần thiết để điều tra, ngăn chặn các hành vi tấn công mạng, gian lận hoặc đe dọa nghiêm trọng tới an toàn của thành viên khác.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">7. Thời gian lưu trữ và Cơ chế xóa dữ liệu</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li>Dữ liệu tài khoản được lưu trữ trong suốt thời gian bạn tham gia sử dụng nền tảng.</li>
-                <li>Khi bạn chủ động nhấn <strong>Xóa TK</strong>, toàn bộ hồ sơ và bài viết sẽ bị tạm ẩn trong <strong>5 ngày</strong> chờ xác nhận. Nếu không có lượt đăng nhập khôi phục nào trong 5 ngày, máy chủ sẽ xóa vĩnh viễn dữ liệu của bạn.</li>
-                <li>Đối với tài khoản vi phạm bị Quản trị viên Mẹ xóa vĩnh viễn, dữ liệu liên quan sẽ bị gỡ bỏ ngay lập tức khỏi hệ thống.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">8. Quyền của người dùng đối với dữ liệu cá nhân</h4>
-            <p>Bạn có quyền truy cập và xem lại hồ sơ của mình; chỉnh sửa tên hiển thị, ngày sinh, tiểu sử và ảnh đại diện bất cứ lúc nào trong mục <strong>Chỉnh sửa trang cá nhân</strong>; tải lại hoặc xóa bài viết, tin nhắn do mình tạo và rút lại sự đồng ý xử lý dữ liệu thông qua việc xóa tài khoản.</p>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">9. Ứng dụng PWA và Bộ nhớ cục bộ</h4>
-            <p>Khi bạn chọn <em>"Tải App Cộng Đồng NSĐN"</em> (Progressive Web App), trình duyệt có thể lưu bộ nhớ đệm giao diện (manifest và biểu tượng) trên thiết bị để ứng dụng khởi chạy mượt mà hơn. Mọi dữ liệu cá nhân và tin nhắn vẫn được đồng bộ trực tiếp với máy chủ qua phiên xác thực an toàn.</p>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">10. Cập nhật chính sách và Liên hệ</h4>
-            <p>Chính sách bảo mật này có thể được điều chỉnh để phù hợp với tính năng mới hoặc yêu cầu pháp lý. Nếu có thắc mắc về quyền riêng tư hoặc cần hỗ trợ xử lý dữ liệu, bạn vui lòng liên hệ Ban Quản Trị trực tiếp trên hệ thống hoặc qua kênh hỗ trợ chính thức của <strong>Nhịp sống Đồng Nai</strong>.</p>
         </div>
     `;
 
