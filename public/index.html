@@ -62,10 +62,10 @@
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
         ::-webkit-scrollbar-thumb:hover { background: #10B981; }
-        .typing-dot { animation: typingBounce 1.4s infinite ease-in-out both; }
+        .typing-dot { animation: typingBounce 1.2s infinite ease-in-out both; }
         .typing-dot:nth-child(1) { animation-delay: -0.32s; }
         .typing-dot:nth-child(2) { animation-delay: -0.16s; }
-        @keyframes typingBounce { 0%, 80%, 100% { transform: scale(0.4); opacity: 0.4; } 40% { transform: scale(1); opacity: 1; } }
+        @keyframes typingBounce { 0%, 80%, 100% { transform: translateY(0) scale(0.65); opacity: 0.4; } 40% { transform: translateY(-4px) scale(1); opacity: 1; } }
     </style>
 </head>
 <body class="font-sans antialiased selection:bg-brand-500 selection:text-white">
@@ -199,8 +199,8 @@
                 </div>
                 <div id="appeal-messages-list" class="h-64 overflow-y-auto p-4 space-y-2.5"></div>
                 <form onsubmit="sendAppealMessage(event)" class="p-3 bg-white border-t border-slate-200 flex items-center gap-2">
-                    <input id="appeal-msg-input" type="text" required maxlength="1000" placeholder="Trình bày lý do kháng cự của bạn..." class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
-                    <button type="submit" class="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
+                    <input id="appeal-msg-input" type="text" required maxlength="1000" oninput="emitAppealUserTyping()" placeholder="Trình bày lý do kháng cự của bạn..." class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
+                    <button id="appeal-send-btn" type="submit" class="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
                 </form>
             </div>
         </div>
@@ -427,7 +427,7 @@
                 </div>
                 <div><label class="block text-xs font-bold text-slate-600 mb-1">Tiểu sử (Bio)</label><textarea id="ep-bio" rows="3" maxlength="160" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 outline-none text-sm"></textarea></div>
                 <div><label class="block text-xs font-bold text-slate-600 mb-1">Đổi ảnh đại diện mới (JPG/PNG/WEBP)</label><input id="ep-avatar-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="text-xs text-slate-500"></div>
-                <button type="submit" class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow">Lưu thay đổi</button>
+                <button id="ep-submit-btn" type="submit" class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow">Lưu thay đổi</button>
             </form>
         </div>
     </div>
@@ -574,6 +574,10 @@
         let reportingPostId = null;
         let typingTimeout = null;
         let appealPollTimer = null;
+        let lastAppealSignature = '';
+        let activeAppealTypingIds = new Set();
+        let submittingPost = false;
+        let submittingOnboarding = false;
 
         let adminTab = 'reports';
         let adminUserSearchQ = '';
@@ -585,13 +589,36 @@
         let composerPollOptions = ['', ''];
         let postCache = {};
 
+        function safeMediaUrl(raw) {
+            const u = String(raw || '').trim();
+            if (!u) return DEFAULT_AVATAR;
+            if (u.startsWith('data:image/svg+xml')) return u;
+            if (u.startsWith('/api/media/') || u.startsWith('/media/') || (u.startsWith('/') && !u.startsWith('//')) || u.startsWith('https://')) {
+                return u.replace(/["'<>\\]/g, '');
+            }
+            return DEFAULT_AVATAR;
+        }
+
         function safeAuthor(a) {
             const src = (a && typeof a === 'object') ? a : {};
             const username = String(src.username || 'thanh_vien').replace(/[^a-zA-Z0-9_]/g, '') || 'thanh_vien';
             const displayName = String(src.displayName || src.name || username);
-            const avatar = src.avatar || DEFAULT_AVATAR;
+            const avatar = safeMediaUrl(src.avatar);
             const badge = src.badge || 'Thành viên';
-            return { ...src, id: src.id || '', username, displayName, avatar, badge };
+            return { ...src, id: String(src.id || ''), username, displayName, avatar, badge };
+        }
+
+        function renderTypingBubbleHTML(label = 'Đang nhập') {
+            return `
+                <div class="inline-flex items-center gap-2 bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-3.5 py-2 shadow-sm">
+                    <span class="flex items-center gap-1" aria-hidden="true">
+                        <span class="w-1.5 h-1.5 rounded-full bg-brand-600 typing-dot"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-brand-600 typing-dot"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-brand-600 typing-dot"></span>
+                    </span>
+                    <span class="text-xs font-semibold text-slate-600">${escapeHtml(label)}...</span>
+                </div>
+            `;
         }
 
         async function apiFetch(url, options = {}) {
@@ -617,8 +644,9 @@
             return data;
         }
 
-        async function uploadFilesToServer(fileList) {
+        async function uploadFilesToServer(fileList, scope = '') {
             const fd = new FormData();
+            if (scope) fd.append('scope', scope);
             Array.from(fileList).forEach(f => fd.append('images', f));
             const res = await apiFetch('/api/upload', { method: 'POST', body: fd });
             return res.urls || [];
@@ -686,10 +714,10 @@
         function showAuthError(code) {
             const banner = document.getElementById('auth-error-banner');
             const map = {
-                missing_config: 'Máy chủ chưa điền GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.',
+                missing_config: 'Máy chủ chưa điền cấu hình OAuth / SESSION_SECRET.',
                 banned: 'Tài khoản này đã bị khóa do vi phạm tiêu chuẩn cộng đồng.',
                 cancelled: 'Bạn đã hủy quá trình đăng nhập Google.',
-                oauth_failed: 'Xác thực Google thất bại. Vui lòng kiểm tra lại cấu hình Callback URL.'
+                oauth_failed: 'Xác thực Google thất bại. Vui lòng thử lại hoặc kiểm tra cấu hình Callback URL.'
             };
             banner.textContent = map[code] || 'Đăng nhập không thành công.';
             banner.classList.remove('hidden');
@@ -701,12 +729,14 @@
                 socket = null;
             }
             currentUser = null;
+            lastAppealSignature = '';
             document.getElementById('app-shell').classList.add('hidden');
             document.getElementById('auth-gate-screen').classList.add('hidden');
             document.getElementById('onboarding-modal').classList.add('hidden');
             document.getElementById('lock-screen').classList.remove('hidden');
 
             const isPerm = Boolean(lockInfo.permanentBan);
+            document.getElementById('lock-badge').textContent = isPerm ? 'KHÓA VĨNH VIỄN' : 'TẠM KHÓA CÓ THỜN HẠN';
             document.getElementById('lock-badge').textContent = isPerm ? 'KHÓA VĨNH VIỄN' : 'TẠM KHÓA CÓ THỜI HẠN';
             document.getElementById('lock-title').textContent = isPerm
                 ? 'Tài khoản của bạn đã bị khóa vĩnh viễn'
@@ -726,11 +756,25 @@
                 if (!res.ok) { showToast(data.error || 'Không thể kết nối kháng cự.', 'error'); return; }
                 if (data.unlocked) { bootstrapApp(); return; }
 
+                lastAppealSignature = '';
                 document.getElementById('appeal-chat-box').classList.remove('hidden');
                 renderAppealBox(data.appeal, data.messages);
                 startAppealPoll();
             } catch {
                 showToast('Lỗi kết nối tới quản trị viên.', 'error');
+            }
+        }
+
+        function emitAppealUserTyping() {
+            if (window.NSDN_TYPING && typeof window.NSDN_TYPING.sendAppealUserTyping === 'function') {
+                window.NSDN_TYPING.sendAppealUserTyping(true);
+            } else {
+                fetch('/api/appeals/my/typing', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ isTyping: true })
+                }).catch(() => {});
             }
         }
 
@@ -742,9 +786,15 @@
                     : 'Ngoại tuyến — QTV sẽ phản hồi khi online';
                 document.getElementById('appeal-admin-dot').className = `w-2.5 h-2.5 rounded-full shrink-0 ${appeal.assignedAdminOnline ? 'bg-emerald-500' : 'bg-amber-400'}`;
             }
-            const listEl = document.getElementById('appeal-messages-list');
+
             const msgs = Array.isArray(messages) ? messages : [];
-            listEl.innerHTML = msgs.length === 0
+            const isAdminTyping = Boolean(appeal && appeal.adminTyping);
+            const sig = `${msgs.length}|${msgs.length ? msgs[msgs.length - 1].id : ''}|${isAdminTyping ? '1' : '0'}`;
+            if (sig === lastAppealSignature) return;
+            lastAppealSignature = sig;
+
+            const listEl = document.getElementById('appeal-messages-list');
+            const msgHtml = msgs.length === 0
                 ? `<p class="text-center text-xs text-slate-400 py-8">Hãy gửi tin nhắn trình bày lý do kháng cự của bạn. Một trong 2 Quản trị viên mẹ sẽ tiếp nhận và phản hồi trực tiếp tại đây.</p>`
                 : msgs.map(m => {
                     const isMine = m.senderRole === 'user';
@@ -755,15 +805,24 @@
                         </div>
                     `;
                 }).join('');
+
+            const typingHtml = isAdminTyping
+                ? `<div class="flex items-start pt-1">${renderTypingBubbleHTML(`${appeal?.assignedAdminName || 'Quản trị viên mẹ'} đang nhập`)}</div>`
+                : '';
+
+            listEl.innerHTML = msgHtml + typingHtml;
             listEl.scrollTop = listEl.scrollHeight;
         }
 
         async function sendAppealMessage(e) {
             e.preventDefault();
             const inp = document.getElementById('appeal-msg-input');
+            const btn = document.getElementById('appeal-send-btn');
             const content = inp.value.trim();
-            if (!content) return;
+            if (!content || btn.disabled) return;
             inp.value = '';
+            btn.disabled = true;
+            if (window.NSDN_TYPING) window.NSDN_TYPING.sendAppealUserTyping(false);
             try {
                 const res = await fetch('/api/appeals/my/messages', {
                     method: 'POST',
@@ -774,7 +833,12 @@
                 const data = await res.json();
                 if (!res.ok) { showToast(data.error || 'Không gửi được.', 'error'); return; }
                 pollAppealNow();
-            } catch {}
+            } catch {
+                showToast('Lỗi gửi tin nhắn kháng cự.', 'error');
+            } finally {
+                btn.disabled = false;
+                inp.focus();
+            }
         }
 
         async function pollAppealNow() {
@@ -792,7 +856,7 @@
             } catch {}
         }
 
-        function startAppealPoll() { stopAppealPoll(); appealPollTimer = setInterval(pollAppealNow, 2000); }
+        function startAppealPoll() { stopAppealPoll(); appealPollTimer = setInterval(pollAppealNow, 1800); }
         function stopAppealPoll() { if (appealPollTimer) { clearInterval(appealPollTimer); appealPollTimer = null; } }
 
         function enforceAuthGate(noticeMsg = '') {
@@ -846,7 +910,7 @@
                 const urls = await uploadFilesToServer(event.target.files);
                 if (urls[0]) {
                     onboardingAvatarUrl = urls[0];
-                    document.getElementById('ob-avatar-preview').src = urls[0];
+                    document.getElementById('ob-avatar-preview').src = safeMediaUrl(urls[0]);
                     showToast('Đã tải ảnh đại diện lên!', 'success');
                 }
             } catch (e) { showToast(e.message, 'error'); }
@@ -909,6 +973,8 @@
 
         async function submitOnboarding(e) {
             e.preventDefault();
+            if (submittingOnboarding) return;
+            const btn = document.getElementById('ob-submit-btn');
             try {
                 const displayName = document.getElementById('ob-display-name').value.trim();
                 const username = document.getElementById('ob-username').value.trim().toLowerCase();
@@ -916,6 +982,8 @@
                 const referralCode = document.getElementById('ob-referral-code').value.trim().toUpperCase();
                 if (!dob) { showToast('Vui lòng chọn ngày tháng năm sinh.', 'warning'); return; }
 
+                submittingOnboarding = true;
+                btn.disabled = true;
                 const res = await apiFetch('/api/auth/onboarding', {
                     method: 'POST',
                     body: JSON.stringify({ displayName, username, dob, avatar: onboardingAvatarUrl, referralCode })
@@ -925,7 +993,12 @@
                 document.getElementById('onboarding-modal').classList.remove('flex');
                 showToast('Thiết lập hồ sơ thành công! Chào mừng đến với Nhịp sống Đồng Nai.', 'success');
                 enterAppShell();
-            } catch (err) { showToast(err.message, 'error'); }
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                submittingOnboarding = false;
+                btn.disabled = false;
+            }
         }
 
         async function logout() {
@@ -942,7 +1015,7 @@
             document.getElementById('lock-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.remove('hidden');
 
-            document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
+            document.getElementById('sidebar-user-avatar').src = safeMediaUrl(currentUser.avatar);
             document.getElementById('sidebar-user-name').textContent = currentUser.displayName || currentUser.username;
             document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
 
@@ -950,7 +1023,6 @@
             document.getElementById('nav-admin-btn').classList.toggle('hidden', !isAdmin);
             document.getElementById('mobile-admin-btn')?.classList.toggle('hidden', !isAdmin);
 
-            // Ẩn nút/tab Tin nhắn riêng nếu tài khoản dưới 16 tuổi
             const under16 = Boolean(currentUser.isUnder16);
             document.querySelector('[data-route="/messages"]')?.classList.toggle('hidden', under16);
             document.querySelector('[data-mroute="/messages"]')?.classList.toggle('hidden', under16);
@@ -962,6 +1034,7 @@
             const hashRoute = window.location.hash.replace('#', '');
             navigateTo(hashRoute && hashRoute.startsWith('/') ? hashRoute : '/feed', false);
         }
+
         function connectRealtimeSocket() {
             if (typeof window.io !== 'function') return;
             if (socket && typeof socket.disconnect === 'function') socket.disconnect();
@@ -1000,11 +1073,27 @@
             });
 
             socket.on('appeal:refresh', () => {
-                if (currentRoute === '/admin' && adminTab === 'appeals') renderAdminView();
+                if (currentRoute === '/admin' && adminTab === 'appeals') renderAdminView(true);
+            });
+
+            socket.on('appeal:typing', ({ appealIds }) => {
+                activeAppealTypingIds = new Set(Array.isArray(appealIds) ? appealIds : []);
+                if (currentRoute === '/admin' && adminTab === 'appeals') {
+                    document.querySelectorAll('[data-appeal-typing-box]').forEach(el => {
+                        const aid = el.getAttribute('data-appeal-typing-box');
+                        const isTyping = activeAppealTypingIds.has(aid);
+                        el.classList.toggle('hidden', !isTyping);
+                        el.classList.toggle('flex', isTyping);
+                        if (isTyping) {
+                            const scrollBox = el.parentElement;
+                            if (scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
+                        }
+                    });
+                }
             });
 
             socket.on('pending:refresh', () => {
-                if (currentRoute === '/admin' && adminTab === 'pending_posts') renderAdminView();
+                if (currentRoute === '/admin' && adminTab === 'pending_posts') renderAdminView(true);
             });
 
             socket.on('chat:new', (msg) => {
@@ -1019,6 +1108,7 @@
                     }
                     conv.lastMessage = msg;
                     if (msg.senderId !== currentUser.id) {
+                        conv.partnerTyping = false;
                         if (currentRoute === '/messages' && activeConversationId === msg.conversationId) {
                             apiFetch(`/api/conversations/${conv.id}/seen`, { method: 'POST' }).catch(() => {});
                         } else {
@@ -1030,7 +1120,7 @@
 
                     if (currentRoute === '/messages') {
                         if (activeConversationId === msg.conversationId) {
-                            appendOrRefreshChatBody(conv);
+                            appendOrRefreshChatBody(conv, msg.senderId !== currentUser.id ? false : null);
                             updateConvPreviewInSidebar(conv);
                             updateChatPresenceIndicators();
                         } else {
@@ -1074,13 +1164,15 @@
 
             socket.on('chat:typing', ({ conversationId, isTyping }) => {
                 if (!currentUser || currentUser.isUnder16) return;
+                const conv = conversationsCache.find(c => c.id === conversationId);
+                if (conv) conv.partnerTyping = Boolean(isTyping);
                 if (currentRoute === '/messages' && activeConversationId === conversationId) {
                     const el = document.getElementById('chat-typing-indicator');
                     if (el) {
                         el.classList.toggle('hidden', !isTyping);
-                        el.classList.toggle('flex', isTyping);
+                        el.classList.toggle('flex', Boolean(isTyping));
                         const box = document.getElementById('chat-messages-scroll');
-                        if (box) box.scrollTop = box.scrollHeight;
+                        if (box && isTyping) box.scrollTop = box.scrollHeight;
                     }
                 }
             });
@@ -1258,14 +1350,14 @@
             const visVal = editPost ? editPost.visibility : 'public';
             return `
                 <div class="flex gap-3">
-                    <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
+                    <img src="${safeMediaUrl(currentUser.avatar)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
                     <div class="flex-1 min-w-0 relative">
                         <textarea id="${prefix}-composer-text" rows="3" oninput="handleComposerMentionInput('${prefix}', this)" placeholder="Hôm nay ở Đồng Nai có gì vui, ${escapeHtml(currentUser.displayName)}? Dùng @ để gắn thẻ và #hashtag..." class="w-full resize-none border-0 focus:ring-0 outline-none text-sm sm:text-[15px] text-slate-800 placeholder:text-slate-400 bg-transparent">${escapeHtml(textVal)}</textarea>
                         <div id="${prefix}-mention-popup" class="hidden absolute left-0 right-0 z-30 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 max-h-48 overflow-y-auto"></div>
                         <div id="${prefix}-image-previews" class="${composerImages.length ? 'grid grid-cols-2 sm:grid-cols-3 gap-2 my-2' : 'hidden'}">
                             ${composerImages.map((img, i) => `
                                 <div class="relative rounded-2xl overflow-hidden h-28 border border-slate-200">
-                                    <img src="${img}" class="w-full h-full object-cover">
+                                    <img src="${safeMediaUrl(img)}" class="w-full h-full object-cover">
                                     <button type="button" onclick="removeComposerImage('${prefix}', ${i})" class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white text-xs flex items-center justify-center hover:bg-rose-600"><i class="fa-solid fa-xmark"></i></button>
                                 </div>
                             `).join('')}
@@ -1295,7 +1387,7 @@
                                     <option value="followers" ${visVal === 'followers' ? 'selected' : ''}>👥 Chỉ người theo dõi</option>
                                 </select>
                             </div>
-                            <button type="button" onclick="submitPost('${prefix}', ${editPost ? `'${editPost.id}'` : 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-brand-600/20">${editPost ? 'Lưu bài viết' : 'Đăng bài'}</button>
+                            <button type="button" id="${prefix}-submit-post-btn" data-edit-id="${editPost ? escapeHtml(editPost.id) : ''}" onclick="submitPost('${prefix}', this.dataset.editId || null)" class="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-brand-600/20">${editPost ? 'Lưu bài viết' : 'Đăng bài'}</button>
                         </div>
                     </div>
                 </div>
@@ -1314,12 +1406,15 @@
                     const res = await apiFetch('/api/search?q=' + encodeURIComponent(match[1] || ''));
                     if (!res.users || res.users.length === 0) { popup.classList.add('hidden'); return; }
                     popup.classList.remove('hidden');
-                    popup.innerHTML = res.users.map(u => `
-                        <button type="button" onclick="insertMention('${prefix}', '${escapeHtml(u.username)}')" class="w-full p-2 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left">
-                            <img src="${u.avatar || DEFAULT_AVATAR}" class="w-7 h-7 rounded-full object-cover">
-                            <div><div class="text-xs font-bold text-slate-800">${escapeHtml(u.displayName)}</div><div class="text-[11px] text-slate-500">@${escapeHtml(u.username)}</div></div>
-                        </button>
-                    `).join('');
+                    popup.innerHTML = res.users.map(u => {
+                        const su = safeAuthor(u);
+                        return `
+                            <button type="button" data-uname="${escapeHtml(su.username)}" onclick="insertMention('${prefix}', this.dataset.uname)" class="w-full p-2 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left">
+                                <img src="${su.avatar}" class="w-7 h-7 rounded-full object-cover">
+                                <div><div class="text-xs font-bold text-slate-800">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500">@${escapeHtml(su.username)}</div></div>
+                            </button>
+                        `;
+                    }).join('');
                 } catch {}
             }, 180);
         }
@@ -1355,11 +1450,15 @@
             if (qInput) qInput.value = pollQ;
         }
         async function submitPost(prefix, editPostId = null) {
+            if (submittingPost) return;
             const content = document.getElementById(`${prefix}-composer-text`).value.trim();
             const visibility = document.getElementById(`${prefix}-visibility`).value;
+            const btn = document.getElementById(`${prefix}-submit-post-btn`);
             try {
+                submittingPost = true;
+                if (btn) btn.disabled = true;
                 if (editPostId) {
-                    const res = await apiFetch('/api/posts/' + editPostId, { method: 'PUT', body: JSON.stringify({ content, images: composerImages, visibility }) });
+                    const res = await apiFetch('/api/posts/' + encodeURIComponent(editPostId), { method: 'PUT', body: JSON.stringify({ content, images: composerImages, visibility }) });
                     closeComposeModal();
                     if (res.pendingReview) {
                         delete postCache[editPostId];
@@ -1402,7 +1501,12 @@
                     }
                 }
                 renderRightSidebar();
-            } catch (err) { showToast(err.message, 'error'); }
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                submittingPost = false;
+                if (btn) btn.disabled = false;
+            }
         }
         function openComposeModal(editId = null) {
             if (editId && postCache[editId]) {
@@ -1434,7 +1538,10 @@
             let imagesHtml = '';
             if (images.length > 0) {
                 const cols = images.length === 1 ? 'grid-cols-1' : 'grid-cols-2';
-                imagesHtml = `<div class="grid ${cols} gap-2 mt-3">${images.map(img => `<div onclick="openLightbox('${img}')" class="rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 cursor-zoom-in ${images.length === 1 ? 'max-h-96' : 'h-52'}"><img src="${img}" class="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-300"></div>`).join('')}</div>`;
+                imagesHtml = `<div class="grid ${cols} gap-2 mt-3">${images.map(img => {
+                    const safeSrc = safeMediaUrl(img);
+                    return `<div data-src="${escapeHtml(safeSrc)}" onclick="openLightbox(this.dataset.src)" class="rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 cursor-zoom-in ${images.length === 1 ? 'max-h-96' : 'h-52'}"><img src="${escapeHtml(safeSrc)}" class="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-300"></div>`;
+                }).join('')}</div>`;
             }
 
             let pollHtml = '';
@@ -1457,7 +1564,7 @@
                                 const pct = totalVotes > 0 ? Math.round((vCount / totalVotes) * 100) : 0;
                                 const votedThis = myVotedOpt && myVotedOpt.id === opt.id;
                                 return `
-                                    <button type="button" onclick="votePoll('${escapeHtml(post.id)}', '${escapeHtml(opt.id)}', ${idx})" class="w-full relative overflow-hidden text-left p-2.5 rounded-xl border transition-all cursor-pointer ${votedThis ? 'border-brand-500 bg-white font-bold ring-2 ring-brand-500/20' : 'border-slate-200 bg-white hover:border-brand-400'}">
+                                    <button type="button" data-post-id="${escapeHtml(post.id)}" data-opt-id="${escapeHtml(opt.id)}" onclick="votePoll(this.dataset.postId, this.dataset.optId, ${idx})" class="w-full relative overflow-hidden text-left p-2.5 rounded-xl border transition-all cursor-pointer ${votedThis ? 'border-brand-500 bg-white font-bold ring-2 ring-brand-500/20' : 'border-slate-200 bg-white hover:border-brand-400'}">
                                         ${myVotedOpt ? `<div class="absolute inset-y-0 left-0 ${votedThis ? 'bg-brand-500/15' : 'bg-slate-200/60'} transition-all duration-300" style="width:${pct}%"></div>` : ''}
                                         <div class="relative z-10 flex items-center justify-between text-xs sm:text-sm gap-2">
                                             <span class="flex items-center gap-2 text-slate-800">${votedThis ? '<i class="fa-solid fa-circle-check text-brand-600"></i>' : '<i class="fa-regular fa-circle text-slate-300 text-xs"></i>'}<span>${escapeHtml(opt.text)}</span></span>
@@ -1476,7 +1583,7 @@
                     ${isPinnedOnProfile ? `<div class="text-[11px] font-bold text-brand-600 mb-2.5 flex items-center gap-1.5"><i class="fa-solid fa-thumbtack"></i><span>Bài viết đã ghim trên trang cá nhân</span></div>` : ''}
                     <div class="flex items-start justify-between gap-3">
                         <div class="flex items-center gap-3 min-w-0">
-                            <button onclick="navigateTo('/u/${author.username}')" class="shrink-0"><img src="${author.avatar}" class="w-11 h-11 rounded-full object-cover border border-slate-200 hover:ring-2 hover:ring-brand-500 transition-all"></button>
+                            <button onclick="navigateTo('/u/${author.username}')" class="shrink-0"><img src="${escapeHtml(author.avatar)}" class="w-11 h-11 rounded-full object-cover border border-slate-200 hover:ring-2 hover:ring-brand-500 transition-all"></button>
                             <div class="min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
                                     <button onclick="navigateTo('/u/${author.username}')" class="font-bold text-sm sm:text-[15px] text-slate-900 hover:text-brand-600 truncate">${escapeHtml(author.displayName)}</button>
@@ -1491,18 +1598,18 @@
                         </div>
 
                         <div class="relative shrink-0">
-                            <button onclick="togglePostMenu('${post.id}')" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center"><i class="fa-solid fa-ellipsis"></i></button>
-                            <div id="post-menu-${post.id}" class="post-dropdown hidden absolute right-0 mt-1 w-52 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-20 text-xs font-semibold">
-                                <button onclick="toggleBookmark('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-${post.isBookmarked ? 'solid' : 'regular'} fa-bookmark text-brand-600 w-4"></i><span>${post.isBookmarked ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span></button>
-                                <button onclick="copyPostLink('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-link text-slate-500 w-4"></i><span>Sao chép liên kết</span></button>
+                            <button data-pid="${escapeHtml(post.id)}" onclick="togglePostMenu(this.dataset.pid)" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center"><i class="fa-solid fa-ellipsis"></i></button>
+                            <div id="post-menu-${escapeHtml(post.id)}" class="post-dropdown hidden absolute right-0 mt-1 w-52 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-20 text-xs font-semibold">
+                                <button data-pid="${escapeHtml(post.id)}" onclick="toggleBookmark(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-${post.isBookmarked ? 'solid' : 'regular'} fa-bookmark text-brand-600 w-4"></i><span>${post.isBookmarked ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span></button>
+                                <button data-pid="${escapeHtml(post.id)}" onclick="copyPostLink(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-link text-slate-500 w-4"></i><span>Sao chép liên kết</span></button>
                                 ${isOwn ? `
-                                    <button onclick="togglePinPostOnProfile('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-thumbtack text-amber-500 w-4"></i><span>${currentUser.pinnedPostId === post.id ? 'Bỏ ghim đầu trang' : 'Ghim lên trang cá nhân'}</span></button>
-                                    <button onclick="openComposeModal('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-pen-to-square text-sky-600 w-4"></i><span>Chỉnh sửa bài viết</span></button>
-                                    <button onclick="deleteOwnPost('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-trash-can w-4"></i><span>Xóa bài viết</span></button>
+                                    <button data-pid="${escapeHtml(post.id)}" onclick="togglePinPostOnProfile(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-thumbtack text-amber-500 w-4"></i><span>${currentUser.pinnedPostId === post.id ? 'Bỏ ghim đầu trang' : 'Ghim lên trang cá nhân'}</span></button>
+                                    <button data-pid="${escapeHtml(post.id)}" onclick="openComposeModal(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 text-left"><i class="fa-solid fa-pen-to-square text-sky-600 w-4"></i><span>Chỉnh sửa bài viết</span></button>
+                                    <button data-pid="${escapeHtml(post.id)}" onclick="deleteOwnPost(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-trash-can w-4"></i><span>Xóa bài viết</span></button>
                                 ` : `
-                                    <button onclick="openReportModal('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-flag w-4"></i><span>Báo cáo vi phạm</span></button>
-                                    <button onclick="blockUser('${author.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-ban w-4"></i><span>Chặn @${author.username}</span></button>
-                                    ${currentUser.role === 'admin' ? `<button onclick="deleteOwnPost('${post.id}')" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-trash-can w-4"></i><span>Xóa bài (QTV)</span></button>` : ''}
+                                    <button data-pid="${escapeHtml(post.id)}" onclick="openReportModal(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-flag w-4"></i><span>Báo cáo vi phạm</span></button>
+                                    <button data-aid="${escapeHtml(author.id)}" onclick="blockUser(this.dataset.aid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-ban w-4"></i><span>Chặn @${author.username}</span></button>
+                                    ${currentUser.role === 'admin' ? `<button data-pid="${escapeHtml(post.id)}" onclick="deleteOwnPost(this.dataset.pid)" class="w-full px-3 py-2.5 rounded-xl hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 text-left"><i class="fa-solid fa-trash-can w-4"></i><span>Xóa bài (QTV)</span></button>` : ''}
                                 `}
                             </div>
                         </div>
@@ -1512,11 +1619,11 @@
                     ${pollHtml}
                     <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs sm:text-sm text-slate-500">
                         <div class="flex items-center gap-1 sm:gap-3">
-                            <button onclick="toggleLikePost('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-rose-50 flex items-center gap-1.5 ${post.isLiked ? 'text-rose-500 font-bold' : 'hover:text-rose-500'}"><i class="fa-${post.isLiked ? 'solid' : 'regular'} fa-heart ${post.isLiked ? 'animate-pop' : ''}"></i><span>${post.likesCount || 0}</span></button>
-                            <button onclick="openCommentsModal('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-brand-50 hover:text-brand-600 flex items-center gap-1.5"><i class="fa-regular fa-comment-dots"></i><span>${post.commentCount || 0}</span></button>
-                            <button onclick="toggleRepost('${post.id}')" class="px-3 py-1.5 rounded-xl hover:bg-emerald-50 flex items-center gap-1.5 ${post.isReposted ? 'text-brand-600 font-bold' : 'hover:text-brand-600'}"><i class="fa-solid fa-retweet"></i><span>${post.repostsCount || 0}</span></button>
+                            <button data-pid="${escapeHtml(post.id)}" onclick="toggleLikePost(this.dataset.pid)" class="px-3 py-1.5 rounded-xl hover:bg-rose-50 flex items-center gap-1.5 ${post.isLiked ? 'text-rose-500 font-bold' : 'hover:text-rose-500'}"><i class="fa-${post.isLiked ? 'solid' : 'regular'} fa-heart ${post.isLiked ? 'animate-pop' : ''}"></i><span>${post.likesCount || 0}</span></button>
+                            <button data-pid="${escapeHtml(post.id)}" onclick="openCommentsModal(this.dataset.pid)" class="px-3 py-1.5 rounded-xl hover:bg-brand-50 hover:text-brand-600 flex items-center gap-1.5"><i class="fa-regular fa-comment-dots"></i><span>${post.commentCount || 0}</span></button>
+                            <button data-pid="${escapeHtml(post.id)}" onclick="toggleRepost(this.dataset.pid)" class="px-3 py-1.5 rounded-xl hover:bg-emerald-50 flex items-center gap-1.5 ${post.isReposted ? 'text-brand-600 font-bold' : 'hover:text-brand-600'}"><i class="fa-solid fa-retweet"></i><span>${post.repostsCount || 0}</span></button>
                         </div>
-                        <button onclick="toggleBookmark('${post.id}')" class="px-2.5 py-1.5 rounded-xl hover:bg-slate-100 ${post.isBookmarked ? 'text-brand-600' : ''}"><i class="fa-${post.isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i></button>
+                        <button data-pid="${escapeHtml(post.id)}" onclick="toggleBookmark(this.dataset.pid)" class="px-2.5 py-1.5 rounded-xl hover:bg-slate-100 ${post.isBookmarked ? 'text-brand-600' : ''}"><i class="fa-${post.isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i></button>
                     </div>
                 </article>
             `;
@@ -1544,7 +1651,7 @@
 
         async function toggleLikePost(postId) {
             try {
-                const res = await apiFetch(`/api/posts/${postId}/like`, { method: 'POST' });
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
                 if (postCache[postId]) {
                     postCache[postId].isLiked = Boolean(res.liked);
                     postCache[postId].likesCount = res.count;
@@ -1556,7 +1663,7 @@
         }
         async function toggleRepost(postId) {
             try {
-                const res = await apiFetch(`/api/posts/${postId}/repost`, { method: 'POST' });
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(postId)}/repost`, { method: 'POST' });
                 showToast(res.reposted ? 'Đã chia sẻ lại bài viết!' : 'Đã hủy chia sẻ lại.');
                 if (postCache[postId]) {
                     postCache[postId].isReposted = Boolean(res.reposted);
@@ -1585,7 +1692,7 @@
         }
         async function toggleBookmark(postId) {
             try {
-                const res = await apiFetch(`/api/posts/${postId}/bookmark`, { method: 'POST' });
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(postId)}/bookmark`, { method: 'POST' });
                 showToast(res.bookmarked ? 'Đã lưu bài viết!' : 'Đã bỏ lưu bài viết.');
                 if (currentRoute === '/saved') { renderSavedView(); return; }
                 if (postCache[postId]) {
@@ -1599,7 +1706,7 @@
         function copyPostLink(postId) { navigator.clipboard?.writeText(window.location.origin + '/#/post/' + postId).catch(() => {}); showToast('Đã sao chép liên kết bài viết!', 'success'); }
         async function togglePinPostOnProfile(postId) {
             try {
-                const res = await apiFetch(`/api/posts/${postId}/pin`, { method: 'POST' });
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(postId)}/pin`, { method: 'POST' });
                 currentUser.pinnedPostId = res.pinnedPostId;
                 showToast(res.pinnedPostId ? 'Đã ghim bài viết lên đầu trang cá nhân!' : 'Đã bỏ ghim.');
                 renderCurrentRoute();
@@ -1607,7 +1714,7 @@
         }
         async function deleteOwnPost(postId) {
             try {
-                await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+                await apiFetch(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
                 delete postCache[postId];
                 document.querySelectorAll(`article[data-post-id="${CSS.escape(postId)}"]`).forEach(el => el.remove());
                 showToast('Đã xóa bài viết.', 'success');
@@ -1630,7 +1737,7 @@
             const contentEl = document.getElementById('comments-modal-content');
             contentEl.innerHTML = `<div class="p-6 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải bình luận...</div>`;
             try {
-                const res = await apiFetch(`/api/posts/${activeCommentsPostId}/comments`);
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(activeCommentsPostId)}/comments`);
                 const comments = Array.isArray(res.comments) ? res.comments.filter(Boolean) : [];
                 const rawPost = res.post || postCache[activeCommentsPostId] || { id: activeCommentsPostId, authorId: '', content: '', pinnedCommentId: null, author: {} };
                 const post = { ...rawPost, author: safeAuthor(rawPost.author) };
@@ -1647,7 +1754,7 @@
 
                 contentEl.innerHTML = `
                     <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-                        <div class="flex items-center gap-2.5 mb-2"><img src="${post.author.avatar}" class="w-8 h-8 rounded-full object-cover bg-slate-200"><div><span class="font-bold text-sm text-slate-900">${escapeHtml(post.author.displayName)}</span><span class="text-xs text-slate-500 ml-1">@${post.author.username}</span></div></div>
+                        <div class="flex items-center gap-2.5 mb-2"><img src="${escapeHtml(post.author.avatar)}" class="w-8 h-8 rounded-full object-cover bg-slate-200"><div><span class="font-bold text-sm text-slate-900">${escapeHtml(post.author.displayName)}</span><span class="text-xs text-slate-500 ml-1">@${post.author.username}</span></div></div>
                         <p class="text-sm text-slate-700 leading-relaxed">${formatPostContent(post.content || '')}</p>
                     </div>
                     <div class="space-y-4">
@@ -1662,9 +1769,9 @@
                 document.getElementById('comments-modal-footer').innerHTML = `
                     ${replyTarget ? `<div class="flex items-center justify-between text-xs text-brand-700 bg-brand-50 px-3 py-1.5 rounded-xl mb-2"><span>Đang trả lời <strong>@${replyTarget.author.username}</strong></span><button onclick="replyToCommentId=null; renderCommentsModal()" class="text-slate-500 hover:text-rose-500 font-bold">Hủy</button></div>` : ''}
                     <form onsubmit="submitComment(event)" class="flex items-center gap-2.5">
-                        <img src="${currentUser.avatar || DEFAULT_AVATAR}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200 object-cover">
+                        <img src="${safeMediaUrl(currentUser.avatar)}" class="w-9 h-9 rounded-full shrink-0 border border-slate-200 object-cover">
                         <input id="comment-input" type="text" required placeholder="${replyTarget ? 'Trả lời @' + replyTarget.author.username + '...' : 'Viết bình luận của bạn (dùng @ để nhắc tên)...'}" class="flex-1 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 focus:border-brand-500 outline-none text-sm">
-                        <button type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
+                        <button id="comment-submit-btn" type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shrink-0">Gửi</button>
                     </form>
                 `;
                 if (replyToCommentId) document.getElementById('comment-input')?.focus();
@@ -1679,7 +1786,7 @@
             return `
                 <div class="space-y-2.5">
                     <div class="flex items-start gap-2.5 ${isPinned ? 'p-3 rounded-2xl bg-amber-50/70 border border-amber-200' : ''}">
-                        <button onclick="closeCommentsModal(); navigateTo('/u/${cAuthor.username}')" class="shrink-0"><img src="${cAuthor.avatar}" class="w-8 h-8 rounded-full border border-slate-200 object-cover"></button>
+                        <button onclick="closeCommentsModal(); navigateTo('/u/${cAuthor.username}')" class="shrink-0"><img src="${escapeHtml(cAuthor.avatar)}" class="w-8 h-8 rounded-full border border-slate-200 object-cover"></button>
                         <div class="flex-1 min-w-0">
                             ${isPinned ? `<div class="text-[10px] font-bold text-amber-700 mb-1"><i class="fa-solid fa-thumbtack mr-1"></i>Bình luận được tác giả ghim</div>` : ''}
                             <div class="bg-slate-100 rounded-2xl px-3.5 py-2.5 inline-block max-w-full">
@@ -1689,9 +1796,9 @@
                             </div>
                             <div class="flex items-center gap-3 mt-1 px-1 text-[11px] text-slate-500 font-semibold">
                                 <span>${timeAgo(c.createdAt)}</span>
-                                <button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
-                                ${isPostOwner ? `<button onclick="togglePinComment('${post.id}', '${c.id}')" class="hover:text-amber-600">${isPinned ? 'Bỏ ghim' : 'Ghim bình luận'}</button>` : ''}
-                                ${canRecallRoot ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}
+                                <button data-cid="${escapeHtml(c.id)}" onclick="replyToCommentId=this.dataset.cid; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>
+                                ${isPostOwner ? `<button data-pid="${escapeHtml(post.id)}" data-cid="${escapeHtml(c.id)}" onclick="togglePinComment(this.dataset.pid, this.dataset.cid)" class="hover:text-amber-600">${isPinned ? 'Bỏ ghim' : 'Ghim bình luận'}</button>` : ''}
+                                ${canRecallRoot ? `<button data-cid="${escapeHtml(c.id)}" onclick="deleteComment(this.dataset.cid)" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}
                             </div>
                         </div>
                     </div>
@@ -1700,10 +1807,10 @@
                         const canRecallReply = (rAuthor.id === currentUser.id) || isPostOwner || (currentUser.role === 'admin');
                         return `
                             <div class="flex items-start gap-2">
-                                <img src="${rAuthor.avatar}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0 object-cover">
+                                <img src="${escapeHtml(rAuthor.avatar)}" class="w-7 h-7 rounded-full border border-slate-200 shrink-0 object-cover">
                                 <div class="flex-1 min-w-0">
                                     <div class="bg-slate-100/80 rounded-2xl px-3 py-2 inline-block max-w-full"><span class="font-bold text-xs text-slate-900">${escapeHtml(rAuthor.displayName)}</span><span class="text-[11px] text-slate-500 ml-1">@${rAuthor.username}</span><p class="text-xs sm:text-sm text-slate-800 mt-0.5 break-words">${formatPostContent(r.content || '')}</p></div>
-                                    <div class="flex items-center gap-3 mt-0.5 px-1 text-[11px] text-slate-400 font-semibold"><span>${timeAgo(r.createdAt)}</span><button onclick="replyToCommentId='${c.id}'; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>${canRecallReply ? `<button onclick="deleteComment('${r.id}')" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}</div>
+                                    <div class="flex items-center gap-3 mt-0.5 px-1 text-[11px] text-slate-400 font-semibold"><span>${timeAgo(r.createdAt)}</span><button data-cid="${escapeHtml(c.id)}" onclick="replyToCommentId=this.dataset.cid; renderCommentsModal()" class="hover:text-brand-600">Trả lời</button>${canRecallReply ? `<button data-cid="${escapeHtml(r.id)}" onclick="deleteComment(this.dataset.cid)" class="text-rose-500 hover:underline">Thu hồi</button>` : ''}</div>
                                 </div>
                             </div>
                         `;
@@ -1712,17 +1819,21 @@
             `;
         }
         async function deleteComment(commentId) {
-            try { await apiFetch(`/api/comments/${commentId}`, { method: 'DELETE' }); showToast('Đã thu hồi bình luận!', 'success'); await renderCommentsModal(); } catch (err) { showToast(err.message, 'error'); }
+            try { await apiFetch(`/api/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' }); showToast('Đã thu hồi bình luận!', 'success'); await renderCommentsModal(); } catch (err) { showToast(err.message, 'error'); }
         }
-        async function togglePinComment(postId, commentId) { await apiFetch(`/api/posts/${postId}/pin-comment`, { method: 'POST', body: JSON.stringify({ commentId }) }); await renderCommentsModal(); }
+        async function togglePinComment(postId, commentId) { await apiFetch(`/api/posts/${encodeURIComponent(postId)}/pin-comment`, { method: 'POST', body: JSON.stringify({ commentId }) }); await renderCommentsModal(); }
         async function submitComment(e) {
             e.preventDefault();
-            const text = document.getElementById('comment-input').value.trim();
-            if (!text) return;
+            const inp = document.getElementById('comment-input');
+            const btn = document.getElementById('comment-submit-btn');
+            const text = inp.value.trim();
+            if (!text || btn.disabled) return;
+            btn.disabled = true;
             try {
-                await apiFetch(`/api/posts/${activeCommentsPostId}/comments`, { method: 'POST', body: JSON.stringify({ content: text, parentId: replyToCommentId }) });
+                await apiFetch(`/api/posts/${encodeURIComponent(activeCommentsPostId)}/comments`, { method: 'POST', body: JSON.stringify({ content: text, parentId: replyToCommentId }) });
                 replyToCommentId = null; await renderCommentsModal();
             } catch (err) { showToast(err.message, 'error'); }
+            finally { if (btn) btn.disabled = false; }
         }
 
         function getFollowButtonText(followStatus, isFollowing) {
@@ -1762,7 +1873,7 @@
                 if (tagsBar) {
                     const tags = Array.isArray(tagsRes.hashtags) ? tagsRes.hashtags : [];
                     tagsBar.innerHTML = `<button onclick="exploreFilterTag=''; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag === '' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Tất cả</button>` +
-                        tags.map(h => `<button onclick="exploreFilterTag='${escapeHtml(h.tag)}'; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag.toLowerCase() === String(h.tag).toLowerCase() ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}">${escapeHtml(h.tag)} (${h.count})</button>`).join('');
+                        tags.map(h => `<button data-tag="${escapeHtml(h.tag)}" onclick="exploreFilterTag=this.dataset.tag; updateExploreResults()" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${exploreFilterTag.toLowerCase() === String(h.tag).toLowerCase() ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}">${escapeHtml(h.tag)} (${h.count})</button>`).join('');
                 }
                 const area = document.getElementById('explore-results-area');
                 if (!area) return;
@@ -1771,7 +1882,7 @@
                 area.innerHTML = `
                     ${users.length > 0 ? `<div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-3"><h3 class="font-bold text-sm text-slate-700">Thành viên khớp tìm kiếm</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${users.map(u => {
                         const su = safeAuthor(u);
-                        return `<div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2"><button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left"><img src="${su.avatar}" class="w-10 h-10 rounded-full shrink-0 object-cover"><div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div></button>${u.id !== currentUser.id ? `<button onclick="toggleFollow('${u.id}')" class="${getFollowButtonClass(u.followStatus, u.isFollowing, true)}">${getFollowButtonText(u.followStatus, u.isFollowing)}</button>` : ''}</div>`;
+                        return `<div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2"><button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left"><img src="${escapeHtml(su.avatar)}" class="w-10 h-10 rounded-full shrink-0 object-cover"><div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div></button>${u.id !== currentUser.id ? `<button data-uid="${escapeHtml(u.id)}" onclick="toggleFollow(this.dataset.uid)" class="${getFollowButtonClass(u.followStatus, u.isFollowing, true)}">${getFollowButtonText(u.followStatus, u.isFollowing)}</button>` : ''}</div>`;
                     }).join('')}</div></div>` : ''}
                     <div class="space-y-4">${posts.length > 0 ? posts.map(p => buildPostCardHTML(p)).join('') : `<div class="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">Chưa có bài viết nào phù hợp.</div>`}</div>
                 `;
@@ -1814,7 +1925,7 @@
                             <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
                                 Chỉ những người đã theo dõi và được đồng ý mới có thể xem bài viết, hình ảnh và thông tin chi tiết trên trang cá nhân này.
                             </p>
-                            ${user.followStatus === 'none' ? `<button onclick="toggleFollow('${escapeHtml(user.id)}')" class="mt-2 px-5 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow">+ Gửi yêu cầu theo dõi</button>` : ''}
+                            ${user.followStatus === 'none' ? `<button data-uid="${escapeHtml(user.id)}" onclick="toggleFollow(this.dataset.uid)" class="mt-2 px-5 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow">+ Gửi yêu cầu theo dõi</button>` : ''}
                         </div>
                     `;
                 } else if (profileSubTab === 'posts') {
@@ -1835,8 +1946,8 @@
                             </div>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
-                            <button onclick="acceptFollowRequest('${escapeHtml(user.id)}')" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Chấp nhận</button>
-                            <button onclick="rejectFollowRequest('${escapeHtml(user.id)}')" class="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Từ chối</button>
+                            <button data-uid="${escapeHtml(user.id)}" onclick="acceptFollowRequest(this.dataset.uid)" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Chấp nhận</button>
+                            <button data-uid="${escapeHtml(user.id)}" onclick="rejectFollowRequest(this.dataset.uid)" class="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Từ chối</button>
                         </div>
                     </div>
                 ` : '';
@@ -1856,7 +1967,7 @@
                     if (user.isUnder16) {
                         messageBtnHtml = `<button onclick="showToast('Không thể nhắn tin riêng với thành viên dưới 16 tuổi để bảo vệ an toàn.', 'warning')" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-400 text-xs sm:text-sm font-bold cursor-not-allowed"><i class="fa-solid fa-shield-halved mr-1.5"></i>Khóa chat (&lt;16t)</button>`;
                     } else if (user.canMessage) {
-                        messageBtnHtml = `<button onclick="startChatWith('${user.id}')" class="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm"><i class="fa-regular fa-paper-plane mr-1.5"></i>Nhắn tin</button>`;
+                        messageBtnHtml = `<button data-uid="${escapeHtml(user.id)}" onclick="startChatWith(this.dataset.uid)" class="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm"><i class="fa-regular fa-paper-plane mr-1.5"></i>Nhắn tin</button>`;
                     } else {
                         messageBtnHtml = `<button onclick="showToast('Bạn phải theo dõi và chờ người này đồng ý (hoặc chấp nhận theo dõi) mới có thể nhắn tin.', 'warning')" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-400 text-xs sm:text-sm font-bold cursor-not-allowed"><i class="fa-solid fa-lock mr-1.5"></i>Nhắn tin</button>`;
                     }
@@ -1869,7 +1980,7 @@
                         <div class="h-36 sm:h-44 bg-gradient-to-r ${user.cover || 'from-brand-500 to-sunset-500'} relative"><button onclick="navigateTo('/feed')" class="absolute top-3 left-3 w-9 h-9 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60"><i class="fa-solid fa-arrow-left text-sm"></i></button></div>
                         <div class="px-5 sm:px-7 pb-6">
                             <div class="flex flex-wrap items-end justify-between gap-3 -mt-12 mb-4 relative z-10">
-                                <img src="${user.avatar}" ${canViewContent ? `onclick="openLightbox('${user.avatar}')"` : ''} class="w-24 h-24 rounded-3xl object-cover border-4 border-white shadow-lg bg-white ${canViewContent ? 'cursor-zoom-in' : ''}">
+                                <img src="${escapeHtml(user.avatar)}" data-src="${escapeHtml(user.avatar)}" ${canViewContent ? 'onclick="openLightbox(this.dataset.src)"' : ''} class="w-24 h-24 rounded-3xl object-cover border-4 border-white shadow-lg bg-white ${canViewContent ? 'cursor-zoom-in' : ''}">
                                 <div class="flex flex-wrap items-center gap-2">
                                     ${isOwn ? `
                                         <button onclick="openEditProfileModal()" class="px-3.5 py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-pen mr-1.5"></i>Chỉnh sửa</button>
@@ -1877,9 +1988,9 @@
                                         ${!currentUser.isMotherAdmin ? `<button onclick="openDeleteAccountModal()" class="px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-user-xmark mr-1.5"></i>Xóa TK</button>` : ''}
                                         <button onclick="logout()" class="px-3.5 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold shadow-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
                                     ` : `
-                                        <button onclick="toggleFollow('${user.id}')" class="${getFollowButtonClass(user.followStatus, user.isFollowing)}">${getFollowButtonText(user.followStatus, user.isFollowing)}</button>
+                                        <button data-uid="${escapeHtml(user.id)}" onclick="toggleFollow(this.dataset.uid)" class="${getFollowButtonClass(user.followStatus, user.isFollowing)}">${getFollowButtonText(user.followStatus, user.isFollowing)}</button>
                                         ${messageBtnHtml}
-                                        <button onclick="blockUser('${user.id}')" title="${user.isBlocked ? 'Bỏ chặn' : 'Chặn'}" class="w-9 h-9 rounded-2xl border border-slate-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center"><i class="fa-solid fa-ban text-sm"></i></button>
+                                        <button data-uid="${escapeHtml(user.id)}" onclick="blockUser(this.dataset.uid)" title="${user.isBlocked ? 'Bỏ chặn' : 'Chặn'}" class="w-9 h-9 rounded-2xl border border-slate-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center"><i class="fa-solid fa-ban text-sm"></i></button>
                                     `}
                                 </div>
                             </div>
@@ -1947,6 +2058,9 @@
         function closeEditProfileModal() { const m = document.getElementById('edit-profile-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
         async function saveProfileChanges(e) {
             e.preventDefault();
+            const btn = document.getElementById('ep-submit-btn');
+            if (btn.disabled) return;
+            btn.disabled = true;
             try {
                 let avatar = (currentUser.avatar && !String(currentUser.avatar).startsWith('data:image/svg')) ? currentUser.avatar : '';
                 const fileInput = document.getElementById('ep-avatar-file');
@@ -1960,12 +2074,13 @@
                     })
                 });
                 currentUser = res.user;
-                document.getElementById('sidebar-user-avatar').src = currentUser.avatar || DEFAULT_AVATAR;
+                document.getElementById('sidebar-user-avatar').src = safeMediaUrl(currentUser.avatar);
                 document.getElementById('sidebar-user-name').textContent = currentUser.displayName;
                 document.getElementById('sidebar-user-handle').textContent = '@' + currentUser.username;
                 closeEditProfileModal(); renderRightSidebar(); renderProfileView(currentUser.username);
                 showToast('Đã đồng bộ cập nhật hồ sơ!', 'success');
             } catch (err) { showToast(err.message, 'error'); }
+            finally { btn.disabled = false; }
         }
 
         function openDeleteAccountModal() {
@@ -2030,15 +2145,15 @@
                         const isPendingReq = n.type === 'follow_request' && n.followStatus === 'pending';
                         const isAcceptedReq = n.type === 'follow_request' && n.followStatus === 'accepted';
                         return `
-                            <div onclick="handleNotificationClick('${n.id}')" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors cursor-pointer ${n.isRead ? '' : 'bg-brand-50/40'}">
-                                <div class="relative shrink-0"><img src="${firstActor.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div>
+                            <div data-nid="${escapeHtml(n.id)}" onclick="handleNotificationClick(this.dataset.nid)" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left transition-colors cursor-pointer ${n.isRead ? '' : 'bg-brand-50/40'}">
+                                <div class="relative shrink-0"><img src="${escapeHtml(firstActor.avatar)}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div>
                                 <div class="flex-1 min-w-0">
                                     <p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')} ${isAcceptedReq ? '<span class="inline-block ml-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Đã chấp nhận</span>' : ''}</p>
                                     <span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)} • ${formatMsgDateTime(n.createdAt)}</span>
                                     ${isPendingReq ? `
                                         <div class="flex items-center gap-2 mt-2.5">
-                                            <button type="button" onclick="event.stopPropagation(); acceptFollowRequest('${escapeHtml(firstActor.id)}')" class="px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Chấp nhận</button>
-                                            <button type="button" onclick="event.stopPropagation(); rejectFollowRequest('${escapeHtml(firstActor.id)}')" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Từ chối</button>
+                                            <button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); acceptFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Chấp nhận</button>
+                                            <button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); rejectFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Từ chối</button>
                                             <span class="text-[11px] text-slate-400">(hoặc bấm để xem trang cá nhân)</span>
                                         </div>
                                     ` : ''}
@@ -2053,7 +2168,7 @@
         async function handleNotificationClick(notifId) {
             const n = notificationsCache.find(x => x.id === notifId);
             if (!n) return;
-            await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST', body: JSON.stringify({ ids: n.notificationIds }) });
+            await apiFetch(`/api/notifications/${encodeURIComponent(n.id)}/read`, { method: 'POST', body: JSON.stringify({ ids: n.notificationIds }) });
             refreshBadges();
             const firstActor = safeAuthor((n.actors && n.actors[0]) || {});
             if (n.type === 'follow_request' || n.type === 'follow_accepted' || n.type === 'follow') {
@@ -2082,15 +2197,16 @@
                     : '';
                 lastDayKey = dayKey;
 
+                const safeImg = m.image ? safeMediaUrl(m.image) : '';
                 const bubbleContent = m.isRecalled
                     ? `<p class="italic text-xs sm:text-sm ${isMine ? 'text-emerald-100/90' : 'text-slate-400'}"><i class="fa-solid fa-ban mr-1 text-[11px]"></i>Tin nhắn đã được thu hồi</p>`
-                    : `${m.image ? `<img src="${m.image}" onclick="openLightbox('${m.image}')" class="rounded-xl max-h-52 mb-1.5 cursor-zoom-in">` : ''}${m.text ? `<p class="break-words whitespace-pre-line">${escapeHtml(m.text)}</p>` : ''}`;
+                    : `${safeImg ? `<img src="${escapeHtml(safeImg)}" data-src="${escapeHtml(safeImg)}" onclick="openLightbox(this.dataset.src)" class="rounded-xl max-h-52 mb-1.5 cursor-zoom-in">` : ''}${m.text ? `<p class="break-words whitespace-pre-line">${escapeHtml(m.text)}</p>` : ''}`;
 
                 return `
                     ${dayDivider}
                     <div id="msg-row-${escapeHtml(m.id)}" class="group flex flex-col ${isMine ? 'items-end' : 'items-start'}">
                         <div class="flex items-end gap-1.5 max-w-[84%] ${isMine ? 'flex-row' : 'flex-row-reverse'}">
-                            ${isMine && !m.isRecalled ? `<button type="button" onclick="recallChatMessage('${escapeHtml(conv.id)}', '${escapeHtml(m.id)}')" title="Thu hồi tin nhắn" class="opacity-70 sm:opacity-0 group-hover:opacity-100 transition-opacity px-2 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 text-[10px] font-bold text-slate-500 hover:text-rose-600 shrink-0 mb-1"><i class="fa-solid fa-rotate-left mr-0.5"></i>Thu hồi</button>` : ''}
+                            ${isMine && !m.isRecalled ? `<button type="button" data-cid="${escapeHtml(conv.id)}" data-mid="${escapeHtml(m.id)}" onclick="recallChatMessage(this.dataset.cid, this.dataset.mid)" title="Thu hồi tin nhắn" class="opacity-70 sm:opacity-0 group-hover:opacity-100 transition-opacity px-2 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 text-[10px] font-bold text-slate-500 hover:text-rose-600 shrink-0 mb-1"><i class="fa-solid fa-rotate-left mr-0.5"></i>Thu hồi</button>` : ''}
                             <div class="rounded-2xl px-4 py-2.5 text-sm shadow-sm ${m.isRecalled ? (isMine ? 'bg-brand-700/70 text-white rounded-br-sm' : 'bg-slate-100 border border-slate-200 rounded-bl-sm') : (isMine ? 'bg-brand-600 text-white rounded-br-sm' : 'bg-white text-slate-800 border border-slate-200/80 rounded-bl-sm')}">
                                 ${bubbleContent}
                             </div>
@@ -2104,11 +2220,12 @@
             }).join('');
         }
 
-        function appendOrRefreshChatBody(conv) {
+        function appendOrRefreshChatBody(conv, forceTypingState = null) {
             const scrollBox = document.getElementById('chat-messages-scroll');
             if (!scrollBox) return;
-            const typingEl = document.getElementById('chat-typing-indicator');
-            const typingHtml = typingEl ? typingEl.outerHTML : '';
+            const partnerName = safeAuthor(conv.partner).displayName;
+            const showTyping = forceTypingState !== null ? Boolean(forceTypingState) : Boolean(conv.partnerTyping);
+            const typingHtml = `<div id="chat-typing-indicator" class="${showTyping ? 'flex' : 'hidden'} items-center gap-2 text-xs text-slate-500 pt-1">${renderTypingBubbleHTML(`${partnerName} đang nhập`)}</div>`;
             scrollBox.innerHTML = buildChatMessagesHTML(conv) + typingHtml;
             scrollBox.scrollTop = scrollBox.scrollHeight;
         }
@@ -2214,14 +2331,14 @@
                                 const previewTxt = c.lastMessage
                                     ? (c.lastMessage.isRecalled ? 'Tin nhắn đã được thu hồi' : (c.lastMessage.image ? '📷 Đã gửi ảnh' : (c.lastMessage.text || '')))
                                     : 'Bắt đầu trò chuyện';
-                                return `<button onclick="activeConversationId='${c.id}'; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</span><span id="conv-time-${escapeHtml(c.id)}" class="text-[10px] text-slate-400 shrink-0">${c.lastMessage ? timeAgo(c.lastMessage.createdAt) : ''}</span></div><p id="conv-preview-${escapeHtml(c.id)}" class="text-xs truncate ${c.unreadCount > 0 ? 'font-bold text-slate-900' : 'text-slate-500'}">${escapeHtml(previewTxt)}</p></div>${c.unreadCount > 0 ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0"></span>` : ''}</button>`;
+                                return `<button data-cid="${escapeHtml(c.id)}" onclick="activeConversationId=this.dataset.cid; renderMessagesView()" class="w-full p-3.5 flex items-center gap-3 text-left ${c.id === activeConversationId ? 'bg-brand-50/70' : 'hover:bg-slate-50'}"><div class="relative shrink-0"><img src="${escapeHtml(cp.avatar)}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="flex items-center justify-between gap-2"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</span><span id="conv-time-${escapeHtml(c.id)}" class="text-[10px] text-slate-400 shrink-0">${c.lastMessage ? timeAgo(c.lastMessage.createdAt) : ''}</span></div><p id="conv-preview-${escapeHtml(c.id)}" class="text-xs truncate ${c.unreadCount > 0 ? 'font-bold text-slate-900' : 'text-slate-500'}">${escapeHtml(previewTxt)}</p></div>${c.unreadCount > 0 ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0"></span>` : ''}</button>`;
                             }).join('')}
                             ${unstartedContacts.length > 0 ? `
                                 <div class="px-4 py-2 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Đã đồng ý theo dõi — Sẵn sàng nhắn tin</div>
                                 ${unstartedContacts.map(ct => {
                                     const cp = safeAuthor(ct.partner);
                                     const online = cp.id ? (onlineUserIds.has(cp.id) || Boolean(cp.isOnline)) : false;
-                                    return `<button onclick="startChatWith('${escapeHtml(cp.id)}')" class="w-full p-3.5 flex items-center gap-3 text-left hover:bg-brand-50/40"><div class="relative shrink-0"><img src="${cp.avatar}" class="w-10 h-10 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</div><div class="text-[11px] text-brand-600 font-semibold">@${escapeHtml(cp.username)} • Nhấn để nhắn tin</div></div></button>`;
+                                    return `<button data-uid="${escapeHtml(cp.id)}" onclick="startChatWith(this.dataset.uid)" class="w-full p-3.5 flex items-center gap-3 text-left hover:bg-brand-50/40"><div class="relative shrink-0"><img src="${escapeHtml(cp.avatar)}" class="w-10 h-10 rounded-full border border-slate-200 object-cover"><span data-online-dot="${escapeHtml(cp.id)}" class="${online ? '' : 'hidden'} absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span></div><div class="flex-1 min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(cp.displayName)}</div><div class="text-[11px] text-brand-600 font-semibold">@${escapeHtml(cp.username)} • Nhấn để nhắn tin</div></div></button>`;
                                 }).join('')}
                             ` : ''}
                         </div>
@@ -2231,21 +2348,23 @@
                             <div class="px-4 py-3 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
                                 <div class="flex items-center gap-3">
                                     <button onclick="activeConversationId=null; renderMessagesView()" class="md:hidden w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-xs"></i></button>
-                                    <button onclick="navigateTo('/u/${partner.username}')" class="flex items-center gap-2.5 text-left"><div class="relative"><img src="${partner.avatar}" class="w-9 h-9 rounded-full border border-slate-200 object-cover"><span id="active-chat-dot" class="${isPartnerOnline ? '' : 'hidden'} absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span></div><div><div class="font-bold text-sm text-slate-900 leading-tight">${escapeHtml(partner.displayName)}</div><div id="active-chat-status" class="text-[11px] ${isPartnerOnline ? 'text-emerald-600 font-semibold' : 'text-slate-400'}">${isPartnerOnline ? 'Đang hoạt động' : 'Ngoại tuyến'}</div></div></button>
+                                    <button onclick="navigateTo('/u/${partner.username}')" class="flex items-center gap-2.5 text-left"><div class="relative"><img src="${escapeHtml(partner.avatar)}" class="w-9 h-9 rounded-full border border-slate-200 object-cover"><span id="active-chat-dot" class="${isPartnerOnline ? '' : 'hidden'} absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span></div><div><div class="font-bold text-sm text-slate-900 leading-tight">${escapeHtml(partner.displayName)}</div><div id="active-chat-status" class="text-[11px] ${isPartnerOnline ? 'text-emerald-600 font-semibold' : 'text-slate-400'}">${isPartnerOnline ? 'Đang hoạt động' : 'Ngoại tuyến'}</div></div></button>
                                 </div>
                                 <button onclick="navigateTo('/u/${partner.username}')" class="text-xs font-bold text-slate-500 hover:text-brand-600">Trang cá nhân</button>
                             </div>
                             <div id="chat-messages-scroll" class="flex-1 overflow-y-auto p-4 space-y-3">
                                 ${buildChatMessagesHTML(activeConv)}
-                                <div id="chat-typing-indicator" class="hidden items-center gap-2 text-xs text-slate-500"><div class="bg-white border border-slate-200 rounded-2xl px-3.5 py-2 flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-slate-400 typing-dot"></span><span class="w-1.5 h-1.5 rounded-full bg-slate-400 typing-dot"></span><span class="w-1.5 h-1.5 rounded-full bg-slate-400 typing-dot"></span></div><span>${escapeHtml(partner.displayName)} đang nhập...</span></div>
+                                <div id="chat-typing-indicator" class="${activeConv.partnerTyping ? 'flex' : 'hidden'} items-center gap-2 text-xs text-slate-500 pt-1">
+                                    ${renderTypingBubbleHTML(`${partner.displayName} đang nhập`)}
+                                </div>
                             </div>
                             <div class="p-3 bg-white border-t border-slate-100 shrink-0 relative">
                                 <div id="chat-emoji-picker" class="hidden absolute bottom-16 left-3 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 flex gap-1.5 z-20">${['😄', '❤️', '🔥', '👍', '🎉', '🌿', '☕', '🥰'].map(em => `<button type="button" onclick="appendChatEmoji('${em}')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-lg">${em}</button>`).join('')}</div>
                                 <form onsubmit="sendChatMessage(event)" class="flex items-center gap-2">
                                     <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendChatImage(event)"></label>
                                     <button type="button" onclick="document.getElementById('chat-emoji-picker').classList.toggle('hidden')" class="w-9 h-9 rounded-xl hover:bg-slate-100 text-sunset-500 flex items-center justify-center shrink-0"><i class="fa-regular fa-face-smile"></i></button>
-                                    <input id="chat-text-input" type="text" value="${escapeHtml(prevInputVal)}" oninput="emitTypingEvent('${activeConv.id}')" placeholder="Nhắn tin..." class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
-                                    <button type="submit" class="w-10 h-10 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shrink-0 shadow"><i class="fa-solid fa-paper-plane text-sm"></i></button>
+                                    <input id="chat-text-input" type="text" value="${escapeHtml(prevInputVal)}" data-cid="${escapeHtml(activeConv.id)}" oninput="emitTypingEvent(this.dataset.cid)" placeholder="Nhắn tin..." class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
+                                    <button id="chat-send-btn" type="submit" class="w-10 h-10 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shrink-0 shadow"><i class="fa-solid fa-paper-plane text-sm"></i></button>
                                 </form>
                             </div>
                         ` : `<div class="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400"><i class="fa-regular fa-paper-plane text-4xl mb-3"></i><p class="text-sm font-semibold">Chọn một người bạn đã đồng ý theo dõi để nhắn tin</p></div>`}
@@ -2264,17 +2383,28 @@
                 navigateTo('/messages');
             } catch (err) { showToast(err.message, 'warning'); }
         }
-        function emitTypingEvent(convId) { if (!socket) return; socket.emit('chat:typing', { conversationId: convId, isTyping: true }); clearTimeout(typingTimeout); typingTimeout = setTimeout(() => socket.emit('chat:typing', { conversationId: convId, isTyping: false }), 1200); }
+        function emitTypingEvent(convId) {
+            if (window.NSDN_TYPING && typeof window.NSDN_TYPING.sendChatTyping === 'function') {
+                window.NSDN_TYPING.sendChatTyping(convId, true);
+            } else if (socket) {
+                socket.emit('chat:typing', { conversationId: convId, isTyping: true });
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => socket.emit('chat:typing', { conversationId: convId, isTyping: false }), 2500);
+            }
+        }
         function appendChatEmoji(em) { const inp = document.getElementById('chat-text-input'); inp.value += em; document.getElementById('chat-emoji-picker').classList.add('hidden'); inp.focus(); }
         async function sendChatMessage(e) {
             e.preventDefault();
             const inp = document.getElementById('chat-text-input');
+            const btn = document.getElementById('chat-send-btn');
             const text = inp.value.trim();
-            if (!text || !activeConversationId) return;
+            if (!text || !activeConversationId || btn.disabled) return;
             inp.value = '';
+            btn.disabled = true;
+            if (window.NSDN_TYPING) window.NSDN_TYPING.sendChatTyping(activeConversationId, false);
+            else if (socket) socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
             try {
                 const res = await apiFetch(`/api/conversations/${encodeURIComponent(activeConversationId)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
-                if (socket) socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
                 if (res.message) {
                     const conv = conversationsCache.find(c => c.id === activeConversationId);
                     if (conv) {
@@ -2284,13 +2414,16 @@
                         updateConvPreviewInSidebar(conv);
                     }
                 }
-                inp.focus();
             } catch (err) { showToast(err.message, 'error'); }
+            finally {
+                btn.disabled = false;
+                inp.focus();
+            }
         }
         async function sendChatImage(event) {
             if (!event.target.files.length || !activeConversationId) return;
             try {
-                const urls = await uploadFilesToServer(event.target.files);
+                const urls = await uploadFilesToServer(event.target.files, 'dm');
                 if (urls[0]) {
                     const res = await apiFetch(`/api/conversations/${encodeURIComponent(activeConversationId)}/messages`, { method: 'POST', body: JSON.stringify({ text: '', image: urls[0] }) });
                     if (res.message) {
@@ -2331,21 +2464,33 @@
         function closeReportModal() { reportingPostId = null; const m = document.getElementById('report-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
         async function submitReport(e) {
             e.preventDefault();
-            await apiFetch('/api/reports', { method: 'POST', body: JSON.stringify({ targetPostId: reportingPostId, reason: document.querySelector('input[name="report_reason"]:checked').value, note: document.getElementById('report-note').value.trim() }) });
-            closeReportModal(); showToast('Đã gửi báo cáo tới Ban Quản Trị!', 'success');
+            try {
+                await apiFetch('/api/reports', { method: 'POST', body: JSON.stringify({ targetPostId: reportingPostId, reason: document.querySelector('input[name="report_reason"]:checked').value, note: document.getElementById('report-note').value.trim() }) });
+                closeReportModal(); showToast('Đã gửi báo cáo tới Ban Quản Trị!', 'success');
+            } catch (err) { showToast(err.message, 'error'); }
         }
-        async function blockUser(targetId) { const res = await apiFetch(`/api/users/${targetId}/block`, { method: 'POST' }); showToast(res.blocked ? 'Đã chặn tài khoản này.' : 'Đã bỏ chặn tài khoản.'); renderRightSidebar(); renderCurrentRoute(); }
+        async function blockUser(targetId) { const res = await apiFetch(`/api/users/${encodeURIComponent(targetId)}/block`, { method: 'POST' }); showToast(res.blocked ? 'Đã chặn tài khoản này.' : 'Đã bỏ chặn tài khoản.'); renderRightSidebar(); renderCurrentRoute(); }
         async function openBlockedUsersModal() {
             const { users } = await apiFetch('/api/users/me/blocked');
             const list = Array.isArray(users) ? users : [];
             document.getElementById('blocked-users-list').innerHTML = list.length === 0
                 ? `<p class="text-sm text-slate-400 text-center py-6">Bạn chưa chặn tài khoản nào.</p>`
-                : list.map(u => { const bu = safeAuthor(u); return `<div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between"><div class="flex items-center gap-2.5"><img src="${bu.avatar}" class="w-9 h-9 rounded-full object-cover"><div><div class="font-bold text-sm">${escapeHtml(bu.displayName)}</div><div class="text-xs text-slate-500">@${bu.username}</div></div></div><button onclick="blockUser('${u.id}').then(openBlockedUsersModal)" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold">Bỏ chặn</button></div>`; }).join('');
+                : list.map(u => { const bu = safeAuthor(u); return `<div class="p-3 rounded-2xl border border-slate-200 flex items-center justify-between"><div class="flex items-center gap-2.5"><img src="${escapeHtml(bu.avatar)}" class="w-9 h-9 rounded-full object-cover"><div><div class="font-bold text-sm">${escapeHtml(bu.displayName)}</div><div class="text-xs text-slate-500">@${bu.username}</div></div></div><button data-uid="${escapeHtml(u.id)}" onclick="blockUser(this.dataset.uid).then(openBlockedUsersModal)" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold">Bỏ chặn</button></div>`; }).join('');
             const m = document.getElementById('blocked-modal'); m.classList.remove('hidden'); m.classList.add('flex');
         }
         function closeBlockedModal() { const m = document.getElementById('blocked-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
 
         // ==================== LOCK / UNLOCK MODAL ====================
+        function openLockModalFromBtn(btn) {
+            const d = btn.dataset;
+            openLockModal({
+                mode: d.mode || 'user',
+                reportId: d.reportId || '',
+                targetId: d.targetId || '',
+                targetName: d.targetName || '',
+                defaultReason: d.defaultReason || ''
+            });
+        }
         function openLockModal(ctx) {
             lockModalCtx = ctx;
             document.getElementById('lm-target-name').textContent = `Đối tượng: ${ctx.targetName || ''}`;
@@ -2377,7 +2522,7 @@
 
             try {
                 if (lockModalCtx.mode === 'report' && lockModalCtx.reportId) {
-                    await apiFetch(`/api/admin/reports/${lockModalCtx.reportId}/action`, {
+                    await apiFetch(`/api/admin/reports/${encodeURIComponent(lockModalCtx.reportId)}/action`, {
                         method: 'POST',
                         body: JSON.stringify({ action: 'ban_user', lockType, durationMinutes, reason })
                     });
@@ -2393,10 +2538,33 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
 
-        // ==================== ADMIN DASHBOARD (5 TABS GỒM BÀI CÓ ẢNH CHỜ DUYỆT) ====================
-        async function renderAdminView() {
+        function emitAppealAdminTyping(appealId) {
+            if (window.NSDN_TYPING && typeof window.NSDN_TYPING.sendAppealAdminTyping === 'function') {
+                window.NSDN_TYPING.sendAppealAdminTyping(appealId, true);
+            } else {
+                fetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/typing`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ isTyping: true })
+                }).catch(() => {});
+            }
+        }
+
+        // ==================== ADMIN DASHBOARD ====================
+        async function renderAdminView(preserveInputs = false) {
             const container = document.getElementById('view-admin');
             const isMother = Boolean(currentUser.isMotherAdmin);
+
+            // Lưu lại nội dung đang gõ dở nếu refresh tự động
+            const savedDrafts = {};
+            let focusedId = '';
+            if (preserveInputs) {
+                focusedId = document.activeElement?.id || '';
+                container.querySelectorAll('input[id^="admin-apl-input-"]').forEach(inp => {
+                    if (inp.value) savedDrafts[inp.id] = inp.value;
+                });
+            }
 
             const [repRes, pendingPostsRes, usersRes, appealsRes, subRes, refRes] = await Promise.all([
                 apiFetch('/api/admin/reports'),
@@ -2431,7 +2599,7 @@
                                 <div class="bg-white rounded-3xl border border-amber-200 p-5 shadow-sm space-y-3">
                                     <div class="flex flex-wrap items-center justify-between gap-2">
                                         <div class="flex items-center gap-2.5 min-w-0">
-                                            <img src="${pa.avatar}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
+                                            <img src="${escapeHtml(pa.avatar)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
                                             <div class="min-w-0">
                                                 <div class="flex items-center gap-1.5 flex-wrap">
                                                     <span class="font-bold text-sm text-slate-900">${escapeHtml(pa.displayName)}</span>
@@ -2445,13 +2613,16 @@
                                     ${p.content ? `<div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800 whitespace-pre-line break-words">${escapeHtml(p.content)}</div>` : ''}
                                     ${imgs.length > 0 ? `
                                         <div class="grid ${imgs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2">
-                                            ${imgs.map(img => `<div onclick="openLightbox('${img}')" class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 cursor-zoom-in max-h-72"><img src="${img}" class="w-full h-full object-cover"></div>`).join('')}
+                                            ${imgs.map(img => {
+                                                const sImg = safeMediaUrl(img);
+                                                return `<div data-src="${escapeHtml(sImg)}" onclick="openLightbox(this.dataset.src)" class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 cursor-zoom-in max-h-72"><img src="${escapeHtml(sImg)}" class="w-full h-full object-cover"></div>`;
+                                            }).join('')}
                                         </div>
                                     ` : ''}
                                     <div class="flex flex-wrap gap-2 pt-2">
-                                        <button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'approve')" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Duyệt hiển thị</button>
-                                        <button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'reject')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"><i class="fa-solid fa-trash-can mr-1"></i>Từ chối &amp; Xóa</button>
-                                        ${!pa.isMotherAdmin ? `<button onclick="handlePendingPostAction('${escapeHtml(p.id)}', 'ban_user')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i class="fa-solid fa-user-lock mr-1"></i>Xóa &amp; Khóa TK</button>` : ''}
+                                        <button data-pid="${escapeHtml(p.id)}" onclick="handlePendingPostAction(this.dataset.pid, 'approve')" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-check mr-1"></i>Duyệt hiển thị</button>
+                                        <button data-pid="${escapeHtml(p.id)}" onclick="handlePendingPostAction(this.dataset.pid, 'reject')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"><i class="fa-solid fa-trash-can mr-1"></i>Từ chối &amp; Xóa</button>
+                                        ${!pa.isMotherAdmin ? `<button data-pid="${escapeHtml(p.id)}" onclick="handlePendingPostAction(this.dataset.pid, 'ban_user')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i class="fa-solid fa-user-lock mr-1"></i>Xóa &amp; Khóa TK</button>` : ''}
                                     </div>
                                 </div>
                             `;
@@ -2472,9 +2643,9 @@
                                 ${r.post ? `<div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"><div class="font-bold">@${escapeHtml(r.postAuthor?.username || '')} ${r.post.isHidden ? '(ĐÃ ẨN)' : ''}</div><p class="text-slate-600 mt-1">${escapeHtml(r.post.content || '')}</p></div>` : ''}
                                 ${r.status === 'pending' ? `
                                     <div class="flex flex-wrap gap-2 pt-2">
-                                        ${r.post ? `<button onclick="adminAction('${r.id}', 'hide_post')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold">Ẩn bài vi phạm</button>` : ''}
-                                        ${r.postAuthor && !r.postAuthor.isMotherAdmin ? `<button onclick="openLockModal({ mode: 'report', reportId: '${r.id}', targetId: '${escapeHtml(r.postAuthor.id)}', targetName: '${escapeHtml(r.postAuthor.displayName)}', defaultReason: '${escapeHtml(r.reason)}' })" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Khóa tài khoản</button>` : ''}
-                                        <button onclick="adminAction('${r.id}', 'dismiss')" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Bỏ qua</button>
+                                        ${r.post ? `<button data-rid="${escapeHtml(r.id)}" onclick="adminAction(this.dataset.rid, 'hide_post')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold">Ẩn bài vi phạm</button>` : ''}
+                                        ${r.postAuthor && !r.postAuthor.isMotherAdmin ? `<button data-mode="report" data-report-id="${escapeHtml(r.id)}" data-target-id="${escapeHtml(r.postAuthor.id)}" data-target-name="${escapeHtml(r.postAuthor.displayName)}" data-default-reason="${escapeHtml(r.reason)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Khóa tài khoản</button>` : ''}
+                                        <button data-rid="${escapeHtml(r.id)}" onclick="adminAction(this.dataset.rid, 'dismiss')" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Bỏ qua</button>
                                     </div>
                                 ` : ''}
                             </div>
@@ -2499,10 +2670,13 @@
 
                         <div class="space-y-2.5">
                             ${adminUsers.length === 0 ? `<p class="text-center text-sm text-slate-400 py-8">Không tìm thấy tài khoản nào phù hợp.</p>` : ''}
-                            ${adminUsers.map(u => `
+                            ${adminUsers.map(u => {
+                                const canUnlockThis = u.isLocked && !u.pendingDeletion && (isMother || (u.lockedByRole !== 'mother_admin' && !u.permanentBan));
+                                const canLockThis = !u.isMotherAdmin && !u.pendingDeletion && (isMother || u.role !== 'admin');
+                                return `
                                 <div class="p-4 rounded-2xl border ${u.isLocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200'} flex flex-wrap items-center justify-between gap-3">
                                     <div class="flex items-center gap-3 min-w-0 flex-1">
-                                        <img src="${u.avatar || DEFAULT_AVATAR}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
+                                        <img src="${safeMediaUrl(u.avatar)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
                                         <div class="min-w-0">
                                             <div class="flex flex-wrap items-center gap-1.5">
                                                 <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</span>
@@ -2516,13 +2690,14 @@
                                         </div>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-2 shrink-0">
-                                        ${u.isLocked && !u.pendingDeletion ? `<button onclick="unlockUserAccount('${escapeHtml(u.id)}')" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow">Bỏ khóa ngay</button>`
-                                            : (!u.isMotherAdmin && !u.pendingDeletion ? `<button onclick="openLockModal({ mode: 'user', targetId: '${escapeHtml(u.id)}', targetName: '${escapeHtml(u.displayName)}' })" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}
-                                        ${isMother && !u.isMotherAdmin ? `<button onclick="deleteUserImmediately('${escapeHtml(u.id)}', '${escapeHtml(u.displayName)}')" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-trash-can mr-1"></i>Xóa vĩnh viễn</button>` : ''}
-                                        ${u.isMotherAdmin ? `<span class="text-[11px] font-bold text-indigo-600">QTV Mẹ (Bảo vệ)</span>` : ''}
+                                        ${canUnlockThis ? `<button data-uid="${escapeHtml(u.id)}" onclick="unlockUserAccount(this.dataset.uid)" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow">Bỏ khóa ngay</button>`
+                                            : (!u.isLocked && canLockThis ? `<button data-mode="user" data-target-id="${escapeHtml(u.id)}" data-target-name="${escapeHtml(u.displayName)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}
+                                        ${isMother && !u.isMotherAdmin ? `<button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="deleteUserImmediately(this.dataset.uid, this.dataset.uname)" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-trash-can mr-1"></i>Xóa vĩnh viễn</button>` : ''}
+                                        ${u.isMotherAdmin ? `<span class="text-[11px] font-bold text-indigo-600">QTV Mẹ (Bất khả xâm phạm)</span>` : ''}
                                     </div>
                                 </div>
-                            `).join('')}
+                            `;
+                            }).join('')}
                         </div>
                     </div>
                 `;
@@ -2530,19 +2705,21 @@
                 bodyHtml = `
                     <div class="space-y-4">
                         ${appeals.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có đơn kháng cự nào.</div>` : ''}
-                        ${appeals.map(a => `
+                        ${appeals.map(a => {
+                            const isUserTyping = Boolean(a.userTyping) || activeAppealTypingIds.has(a.id);
+                            return `
                             <div class="bg-white rounded-3xl border ${a.status === 'open' ? 'border-amber-300' : 'border-slate-200'} p-5 shadow-sm space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div class="flex items-center gap-2.5">
-                                        <img src="${a.userAvatar || DEFAULT_AVATAR}" class="w-10 h-10 rounded-full object-cover border border-slate-200">
+                                        <img src="${safeMediaUrl(a.userAvatar)}" class="w-10 h-10 rounded-full object-cover border border-slate-200">
                                         <div>
                                             <div class="font-bold text-sm text-slate-900">${escapeHtml(a.userName)} <span class="text-xs font-normal text-slate-500">@${escapeHtml(a.userUsername)}</span></div>
                                             <div class="text-xs text-slate-500">Tiếp nhận: <strong>${escapeHtml(a.assignedAdminName || 'QTV Mẹ')}</strong> • <span class="${a.status === 'open' ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold'}">${a.status === 'open' ? 'Đang mở' : 'Đã giải quyết'}</span></div>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2">
-                                        ${a.isLocked ? `<button onclick="resolveAppeal('${a.id}', true)" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold">Mở khóa &amp; Đóng</button>` : ''}
-                                        ${a.status === 'open' ? `<button onclick="resolveAppeal('${a.id}', false)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Đóng kháng cự</button>` : ''}
+                                        ${a.isLocked ? `<button data-aid="${escapeHtml(a.id)}" onclick="resolveAppeal(this.dataset.aid, true)" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold">Mở khóa &amp; Đóng</button>` : ''}
+                                        ${a.status === 'open' ? `<button data-aid="${escapeHtml(a.id)}" onclick="resolveAppeal(this.dataset.aid, false)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Đóng kháng cự</button>` : ''}
                                     </div>
                                 </div>
                                 <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
@@ -2556,13 +2733,17 @@
                                             <div class="max-w-[82%] rounded-2xl px-3 py-1.5 text-xs ${m.senderRole === 'admin' ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'}">${escapeHtml(m.content)}</div>
                                         </div>
                                     `).join('')}
+                                    <div data-appeal-typing-box="${escapeHtml(a.id)}" class="${isUserTyping ? 'flex' : 'hidden'} items-start pt-1">
+                                        ${renderTypingBubbleHTML(`${a.userName || 'Người dùng'} đang nhập`)}
+                                    </div>
                                 </div>
-                                <form onsubmit="replyAppealAdmin(event, '${a.id}')" class="flex items-center gap-2">
-                                    <input id="admin-apl-input-${a.id}" type="text" required placeholder="Phản hồi cho người kháng cự..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm outline-none focus:border-brand-500">
+                                <form data-aid="${escapeHtml(a.id)}" onsubmit="replyAppealAdmin(event, this.dataset.aid)" class="flex items-center gap-2">
+                                    <input id="admin-apl-input-${escapeHtml(a.id)}" data-aid="${escapeHtml(a.id)}" type="text" required oninput="emitAppealAdminTyping(this.dataset.aid)" placeholder="Phản hồi cho người kháng cự..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm outline-none focus:border-brand-500">
                                     <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Gửi</button>
                                 </form>
                             </div>
-                        `).join('')}
+                        `;
+                        }).join('')}
                     </div>
                 `;
             } else if (adminTab === 'admins_refs' && isMother) {
@@ -2571,14 +2752,14 @@
                         <div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
                             <div>
                                 <h3 class="font-display font-bold text-lg text-slate-900 flex items-center gap-2"><i class="fa-solid fa-user-shield text-indigo-600"></i><span>Quản lý Quản trị viên (Chỉ QTV Mẹ)</span></h3>
-                                <p class="text-xs text-slate-500 mt-0.5">QTV Mẹ được bảo vệ không thể xóa. QTV Con có quyền kiểm duyệt khi đăng nhập bằng Gmail được thêm.</p>
+                                <p class="text-xs text-slate-500 mt-0.5">QTV Mẹ được bảo vệ tuyệt đối, không thể bị khóa hay xóa. QTV Con có quyền kiểm duyệt khi đăng nhập bằng Gmail được thêm.</p>
                             </div>
                             <form onsubmit="addSubAdmin(event)" class="flex flex-wrap gap-2">
                                 <input id="sub-admin-email" type="email" required placeholder="Nhập Gmail để cấp quyền Quản trị viên con..." class="flex-1 min-w-[220px] px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm outline-none focus:border-indigo-500">
                                 <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold">+ Thêm QTV Con</button>
                             </form>
                             <div class="space-y-2">
-                                <div class="text-xs font-bold uppercase text-slate-400">Quản trị viên Mẹ (Cố định — Không thể xóa)</div>
+                                <div class="text-xs font-bold uppercase text-slate-400">Quản trị viên Mẹ (Cố định — Không thể khóa/xóa)</div>
                                 ${motherAdmins.map(m => `
                                     <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-center justify-between gap-2">
                                         <div class="min-w-0"><div class="font-bold text-sm text-indigo-950 truncate">${escapeHtml(m.displayName)}</div><div class="text-xs text-indigo-700 truncate">${escapeHtml(m.email)}</div></div>
@@ -2591,8 +2772,8 @@
                                     <div class="p-3 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                                         <div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(s.displayName)}</div><div class="text-xs text-slate-500 truncate">${escapeHtml(s.email)} ${s.username ? `(@${escapeHtml(s.username)})` : '(Chưa đăng nhập lần đầu)'}</div></div>
                                         <div class="flex items-center gap-1.5 shrink-0">
-                                            <button onclick="removeSubAdmin('${escapeHtml(s.email)}', false)" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold">Gỡ quyền</button>
-                                            <button onclick="removeSubAdmin('${escapeHtml(s.email)}', true)" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">Xóa khỏi hệ thống</button>
+                                            <button data-email="${escapeHtml(s.email)}" onclick="removeSubAdmin(this.dataset.email, false)" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold">Gỡ quyền</button>
+                                            <button data-email="${escapeHtml(s.email)}" onclick="removeSubAdmin(this.dataset.email, true)" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">Xóa khỏi hệ thống</button>
                                         </div>
                                     </div>
                                 `).join('')}
@@ -2613,7 +2794,7 @@
                             </form>
                             <div class="space-y-2.5">
                                 ${referrals.length === 0 ? `<p class="text-xs text-slate-400 text-center py-3">Chưa tạo mã giới thiệu nào.</p>` : ''}
-                                ${referrals.map(r => `<div class="p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3"><div class="space-y-1 min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold">${escapeHtml(r.code)}</span><span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${r.accountTier === 'premium' ? 'bg-amber-100 text-amber-900' : 'bg-brand-50 text-brand-700'}">${escapeHtml(r.accountTierLabel)}</span><span class="text-[11px] text-slate-400">${r.usedCount || 0} lượt dùng</span></div><div class="text-xs text-slate-800"><strong>Người giới thiệu:</strong> ${escapeHtml(r.referrerName)}</div>${r.privilegeText ? `<div class="text-xs text-slate-600"><strong>Đặc quyền:</strong> ${escapeHtml(r.privilegeText)}</div>` : ''}</div><button onclick="deleteReferralCode('${escapeHtml(r.code)}')" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold shrink-0"><i class="fa-solid fa-trash-can mr-1"></i>Xóa mã</button></div>`).join('')}
+                                ${referrals.map(r => `<div class="p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3"><div class="space-y-1 min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold">${escapeHtml(r.code)}</span><span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${r.accountTier === 'premium' ? 'bg-amber-100 text-amber-900' : 'bg-brand-50 text-brand-700'}">${escapeHtml(r.accountTierLabel)}</span><span class="text-[11px] text-slate-400">${r.usedCount || 0} lượt dùng</span></div><div class="text-xs text-slate-800"><strong>Người giới thiệu:</strong> ${escapeHtml(r.referrerName)}</div>${r.privilegeText ? `<div class="text-xs text-slate-600"><strong>Đặc quyền:</strong> ${escapeHtml(r.privilegeText)}</div>` : ''}</div><button data-code="${escapeHtml(r.code)}" onclick="deleteReferralCode(this.dataset.code)" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold shrink-0"><i class="fa-solid fa-trash-can mr-1"></i>Xóa mã</button></div>`).join('')}
                             </div>
                         </div>
                     </div>
@@ -2641,6 +2822,23 @@
                 </div>
                 ${bodyHtml}
             `;
+
+            if (preserveInputs) {
+                Object.entries(savedDrafts).forEach(([id, val]) => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = val;
+                });
+                if (focusedId) {
+                    const fel = document.getElementById(focusedId);
+                    if (fel) {
+                        fel.focus();
+                        if (typeof fel.setSelectionRange === 'function') {
+                            const len = fel.value.length;
+                            fel.setSelectionRange(len, len);
+                        }
+                    }
+                }
+            }
         }
 
         async function handlePendingPostAction(postId, action) {
@@ -2677,10 +2875,15 @@
             const inp = document.getElementById('admin-apl-input-' + appealId);
             const content = inp?.value.trim();
             if (!content) return;
-            try { await apiFetch(`/api/admin/appeals/${appealId}/messages`, { method: 'POST', body: JSON.stringify({ content }) }); renderAdminView(); } catch (err) { showToast(err.message, 'error'); }
+            inp.value = '';
+            if (window.NSDN_TYPING) window.NSDN_TYPING.sendAppealAdminTyping(appealId, false);
+            try {
+                await apiFetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/messages`, { method: 'POST', body: JSON.stringify({ content }) });
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
         async function resolveAppeal(appealId, unlock) {
-            try { await apiFetch(`/api/admin/appeals/${appealId}/resolve`, { method: 'POST', body: JSON.stringify({ unlock }) }); showToast(unlock ? 'Đã mở khóa tài khoản & đóng kháng cự!' : 'Đã đóng kháng cự.', 'success'); renderAdminView(); } catch (err) { showToast(err.message, 'error'); }
+            try { await apiFetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/resolve`, { method: 'POST', body: JSON.stringify({ unlock }) }); showToast(unlock ? 'Đã mở khóa tài khoản & đóng kháng cự!' : 'Đã đóng kháng cự.', 'success'); renderAdminView(); } catch (err) { showToast(err.message, 'error'); }
         }
         async function addSubAdmin(e) {
             e.preventDefault();
@@ -2699,7 +2902,7 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
         async function deleteReferralCode(code) { try { await apiFetch('/api/admin/referrals/' + encodeURIComponent(code), { method: 'DELETE' }); showToast('Đã xóa mã giới thiệu ' + code, 'success'); renderAdminView(); } catch (err) { showToast(err.message, 'error'); } }
-        async function adminAction(reportId, action) { await apiFetch(`/api/admin/reports/${reportId}/action`, { method: 'POST', body: JSON.stringify({ action }) }); showToast('Đã xử lý báo cáo!', 'success'); renderAdminView(); }
+        async function adminAction(reportId, action) { await apiFetch(`/api/admin/reports/${encodeURIComponent(reportId)}/action`, { method: 'POST', body: JSON.stringify({ action }) }); showToast('Đã xử lý báo cáo!', 'success'); renderAdminView(); }
 
         async function renderRightSidebar() {
             try {
@@ -2707,10 +2910,10 @@
                 const tags = Array.isArray(tagsRes.hashtags) ? tagsRes.hashtags : [];
                 const users = Array.isArray(usersRes.users) ? usersRes.users : [];
                 document.getElementById('trending-hashtags-list').innerHTML = tags.length
-                    ? tags.map((item, idx) => `<button onclick="exploreFilterTag='${escapeHtml(item.tag)}'; navigateTo('/explore')" class="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left"><div><span class="text-[11px] text-slate-400 font-semibold block">Xu hướng #${idx + 1}</span><span class="font-bold text-sm text-slate-900">${escapeHtml(item.tag)}</span></div><span class="text-xs font-semibold text-slate-400">${item.count} bài</span></button>`).join('')
+                    ? tags.map((item, idx) => `<button data-tag="${escapeHtml(item.tag)}" onclick="exploreFilterTag=this.dataset.tag; navigateTo('/explore')" class="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left"><div><span class="text-[11px] text-slate-400 font-semibold block">Xu hướng #${idx + 1}</span><span class="font-bold text-sm text-slate-900">${escapeHtml(item.tag)}</span></div><span class="text-xs font-semibold text-slate-400">${item.count} bài</span></button>`).join('')
                     : `<p class="text-xs text-slate-400 leading-relaxed">Chưa có #hashtag nào. Dùng dấu <strong>#</strong> trong bài viết để tạo chủ đề mới!</p>`;
                 document.getElementById('suggested-users-list').innerHTML = users.length
-                    ? users.map(u => { const su = safeAuthor(u); return `<div class="flex items-center justify-between gap-2"><button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left"><img src="${su.avatar}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0 object-cover"><div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div></button><button onclick="toggleFollow('${u.id}')" class="${getFollowButtonClass(u.followStatus, u.isFollowing, true)}">${getFollowButtonText(u.followStatus, u.isFollowing)}</button></div>`; }).join('')
+                    ? users.map(u => { const su = safeAuthor(u); return `<div class="flex items-center justify-between gap-2"><button onclick="navigateTo('/u/${su.username}')" class="flex items-center gap-2.5 min-w-0 text-left"><img src="${escapeHtml(su.avatar)}" class="w-10 h-10 rounded-full border border-slate-200 shrink-0 object-cover"><div class="min-w-0"><div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(su.displayName)}</div><div class="text-xs text-slate-500 truncate">@${su.username}</div></div></button><button data-uid="${escapeHtml(u.id)}" onclick="toggleFollow(this.dataset.uid)" class="${getFollowButtonClass(u.followStatus, u.isFollowing, true)}">${getFollowButtonText(u.followStatus, u.isFollowing)}</button></div>`; }).join('')
                     : `<p class="text-xs text-slate-400 leading-relaxed">Chưa có thành viên khác đăng ký.</p>`;
             } catch {}
         }
@@ -2730,9 +2933,9 @@
                     dropdown.innerHTML = (!users.length && !hashtags.length && !posts.length)
                         ? `<div class="p-3 text-xs text-slate-400 text-center">Không tìm thấy gợi ý nào</div>`
                         : `
-                            ${posts.map(p => `<button onclick="navigateTo('/post/${escapeHtml(p.id)}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center text-xs"><i class="fa-solid fa-link"></i></div><div class="min-w-0"><div class="text-xs font-bold truncate">Bài viết của ${escapeHtml(p.author?.displayName || '')}</div><div class="text-[11px] text-slate-500 truncate">${escapeHtml(p.content || 'Xem bài viết được chia sẻ')}</div></div></button>`).join('')}
-                            ${hashtags.map(t => `<button onclick="exploreFilterTag='${escapeHtml(t.tag)}'; navigateTo('/explore'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-xs">#</div><div><div class="text-xs font-bold">${escapeHtml(t.tag)}</div><div class="text-[11px] text-slate-500">${t.count} bài</div></div></button>`).join('')}
-                            ${users.map(u => { const su = safeAuthor(u); return `<button onclick="navigateTo('/u/${su.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${su.avatar}" class="w-8 h-8 rounded-full object-cover"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${su.username}</div></div></button>`; }).join('')}
+                            ${posts.map(p => `<button data-pid="${escapeHtml(p.id)}" onclick="navigateTo('/post/' + this.dataset.pid); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center text-xs"><i class="fa-solid fa-link"></i></div><div class="min-w-0"><div class="text-xs font-bold truncate">Bài viết của ${escapeHtml(p.author?.displayName || '')}</div><div class="text-[11px] text-slate-500 truncate">${escapeHtml(p.content || 'Xem bài viết được chia sẻ')}</div></div></button>`).join('')}
+                            ${hashtags.map(t => `<button data-tag="${escapeHtml(t.tag)}" onclick="exploreFilterTag=this.dataset.tag; navigateTo('/explore'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-brand-50 flex items-center gap-2.5 text-left"><div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-xs">#</div><div><div class="text-xs font-bold">${escapeHtml(t.tag)}</div><div class="text-[11px] text-slate-500">${t.count} bài</div></div></button>`).join('')}
+                            ${users.map(u => { const su = safeAuthor(u); return `<button onclick="navigateTo('/u/${su.username}'); document.getElementById('quick-search-dropdown').classList.add('hidden')" class="w-full p-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left"><img src="${escapeHtml(su.avatar)}" class="w-8 h-8 rounded-full object-cover"><div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(su.displayName)}</div><div class="text-[11px] text-slate-500 truncate">@${su.username}</div></div></button>`; }).join('')}
                         `;
                     dropdown.classList.remove('hidden');
                 } catch {}
@@ -2741,7 +2944,7 @@
 
         async function toggleFollow(targetId) {
             try {
-                const res = await apiFetch(`/api/users/${targetId}/follow`, { method: 'POST' });
+                const res = await apiFetch(`/api/users/${encodeURIComponent(targetId)}/follow`, { method: 'POST' });
                 if (res.followStatus === 'pending') showToast('Đã gửi yêu cầu theo dõi! Chờ người này đồng ý.', 'success');
                 else if (res.following) showToast('Đã theo dõi!', 'success');
                 else showToast('Đã hủy theo dõi / hủy yêu cầu.');
@@ -2796,10 +2999,28 @@
 
         function escapeHtml(str) { return !str ? '' : String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
         function formatPostContent(rawText) {
-            let safe = escapeHtml(rawText);
-            safe = safe.replace(/(#[a-zA-Z0-9_À-ỹ]+)/g, tag => `<button onclick="exploreFilterTag='${escapeHtml(tag)}'; navigateTo('/explore')" class="text-brand-600 font-semibold hover:underline">${tag}</button>`);
-            safe = safe.replace(/@([a-zA-Z0-9_]+)/g, (full, uname) => `<button onclick="navigateTo('/u/${escapeHtml(uname)}')" class="text-sunset-600 font-semibold hover:underline">${full}</button>`);
-            return safe;
+            const str = String(rawText || '');
+            const tokenRx = /(#[a-zA-Z0-9_À-ỹ]+|@[a-zA-Z0-9_]+)/g;
+            let out = '';
+            let lastIdx = 0;
+            let match;
+            while ((match = tokenRx.exec(str)) !== null) {
+                if (match.index > lastIdx) {
+                    out += escapeHtml(str.slice(lastIdx, match.index));
+                }
+                const tok = match[0];
+                if (tok.startsWith('#')) {
+                    out += `<button type="button" data-tag="${escapeHtml(tok)}" onclick="exploreFilterTag=this.dataset.tag; navigateTo('/explore')" class="text-brand-600 font-semibold hover:underline">${escapeHtml(tok)}</button>`;
+                } else {
+                    const uname = tok.slice(1);
+                    out += `<button type="button" data-uname="${escapeHtml(uname)}" onclick="navigateTo('/u/' + this.dataset.uname)" class="text-sunset-600 font-semibold hover:underline">${escapeHtml(tok)}</button>`;
+                }
+                lastIdx = tokenRx.lastIndex;
+            }
+            if (lastIdx < str.length) {
+                out += escapeHtml(str.slice(lastIdx));
+            }
+            return out;
         }
         function formatDobDisplay(dobStr) {
             const m = String(dobStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -2833,108 +3054,104 @@
             const h = Math.floor(m / 60); if (h < 24) return `${h} giờ trước`;
             return `${Math.floor(h / 24)} ngày trước`;
         }
-        function openLightbox(src) { document.getElementById('lightbox-img').src = src; const lb = document.getElementById('lightbox-modal'); lb.classList.remove('hidden'); lb.classList.add('flex'); }
+        function openLightbox(src) {
+            const clean = safeMediaUrl(src);
+            if (!clean) return;
+            document.getElementById('lightbox-img').src = clean;
+            const lb = document.getElementById('lightbox-modal');
+            lb.classList.remove('hidden'); lb.classList.add('flex');
+        }
         function closeLightbox() { const lb = document.getElementById('lightbox-modal'); lb.classList.add('hidden'); lb.classList.remove('flex'); }
         function openLegalModal(type) {
-    document.getElementById('legal-modal-title').textContent =
-        type === 'terms'
-            ? 'Điều khoản sử dụng — Nhịp sống Đồng Nai'
-            : 'Chính sách bảo mật — Nhịp sống Đồng Nai';
+            document.getElementById('legal-modal-title').textContent =
+                type === 'terms'
+                    ? 'Điều khoản sử dụng — Nhịp sống Đồng Nai'
+                    : 'Chính sách bảo mật — Nhịp sống Đồng Nai';
 
-    const termsHtml = `
-        <p class="text-xs text-slate-400">Phiên bản 2026 • Áp dụng cho website và ứng dụng PWA Cộng Đồng NSĐN (Mobile &amp; PC).</p>
+            const termsHtml = `
+                <p class="text-xs text-slate-400">Phiên bản 2026 • Áp dụng cho website và ứng dụng PWA Cộng Đồng NSĐN (Mobile &amp; PC).</p>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 1. Giới thiệu và Chấp thuận điều khoản</h4>
+                    <p><strong>Nhịp sống Đồng Nai</strong> là mạng xã hội kết nối cộng đồng nhằm chia sẻ khoảnh khắc, kiến thức văn hóa, địa điểm, ẩm thực và kết bạn an toàn.</p>
+                    <p class="mt-1">Khi bạn nhấn nút <em>"Tiếp tục với Google"</em>, hoàn tất bước thiết lập hồ sơ lần đầu hoặc cài đặt và sử dụng ứng dụng PWA Cộng Đồng NSĐN, bạn xác nhận đã đọc, hiểu và đồng ý chịu sự ràng buộc của toàn bộ Điều khoản sử dụng này.</p>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 2. Tài khoản thành viên thật và Thiết lập hồ sơ</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li><strong>Xác thực Google:</strong> Nền tảng chỉ cho phép đăng nhập thông qua tài khoản Google thật (OAuth 2.0) nhằm hạn chế tài khoản ảo, bot và hành vi lừa đảo.</li>
+                        <li><strong>Thông tin định danh:</strong> Bạn tự chịu trách nhiệm về tính trung thực của Tên hiển thị, <strong>@username</strong> (3–24 ký tự viết liền không dấu), Ngày tháng năm sinh (được cố định sau khi đăng ký để bảo vệ độ tuổi), Tiểu sử (Bio) và Ảnh đại diện tải lên.</li>
+                        <li><strong>Không mạo danh:</strong> Nghiêm cấm sử dụng tên, ảnh đại diện hoặc @username gây nhầm lẫn với cá nhân khác, người nổi tiếng, cơ quan nhà nước hoặc Ban Quản Trị hệ thống.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 3. Mã giới thiệu và Phân hạng tài khoản</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li>Trong quá trình thiết lập hồ sơ lần đầu, bạn có thể nhập <strong>Mã giới thiệu</strong> (không bắt buộc) do Quản trị viên Mẹ phát hành để ghi nhận người giới thiệu, phân loại tài khoản và hưởng đặc quyền tương ứng.</li>
+                        <li>Nghiêm cấm hành vi mua bán, trao đổi trái phép hoặc lợi dụng mã giới thiệu để trục lợi, phá hoại cộng đồng.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Kiểm duyệt nghiêm ngặt</h4>
+                    <p>Mọi bài viết, bình luận, hồ sơ và tin nhắn của tất cả thành viên (bao gồm cả dưới 16 tuổi và từ 16 tuổi trở lên) đều được kiểm duyệt nghiêm ngặt. Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
+                    <ul class="list-disc pl-5 space-y-1 mt-1">
+                        <li><strong>Spam, kí tự độc hại và lách luật:</strong> Đăng lặp lại nội dung, dùng kí tự ẩn/Zalgo phá giao diện hoặc cố tình viết biến thể từ ngữ thô tục.</li>
+                        <li><strong>Ngôn từ thù ghét, gạ gẫm, tự hại và 18+:</strong> Kỳ thị, xúc phạm, quấy rối, nội dung nhạy cảm 18+, bạo lực hoặc chia sẻ trái phép số điện thoại, đường dẫn ngoài nguy hiểm.</li>
+                        <li><strong>Tệp ảnh giả mạo:</strong> Chỉ chấp nhận ảnh hợp lệ (JPG, PNG, WEBP, GIF); nghiêm cấm tải lên tệp mã độc hoặc hình ảnh vi phạm thuần phong mỹ tục.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 5. Quyền riêng tư bài viết, Bảo vệ dưới 16 tuổi và Nhắn tin</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li><strong>Bảo vệ lứa tuổi dưới 16:</strong> Để đảm bảo an toàn tuyệt đối, tính năng nhắn tin riêng 1-1 bị khóa đối với tài khoản dưới 16 tuổi (cả chiều gửi và chiều nhận). Thành viên dưới 16 tuổi vẫn được tham quan, đăng bài và thảo luận công khai dưới sự bảo vệ của bộ lọc an toàn.</li>
+                        <li><strong>Nhắn tin riêng cho thành viên từ 16 tuổi trở lên:</strong> Chỉ mở giữa hai thành viên đều từ 16 tuổi trở lên và đã đồng ý yêu cầu theo dõi nhau; mọi tin nhắn vẫn chịu kiểm duyệt tự động và có thể thu hồi tức thì.</li>
+                        <li><strong>Khóa bảo vệ trang cá nhân:</strong> Khi kích hoạt, chỉ người đã đồng ý theo dõi mới xem được bài viết và thông tin chi tiết của bạn.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 6. Tiền kiểm hình ảnh và Xử lý vi phạm</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li>Bài viết chứa hình ảnh có thể được đưa vào hàng chờ để Quản trị viên kiểm duyệt trước khi hiển thị công khai.</li>
+                        <li>Tùy mức độ vi phạm, hệ thống và Ban Quản Trị có thể từ chối nội dung, khóa tài khoản có thời hạn hoặc khóa vĩnh viễn. Người dùng bị khóa có quyền sử dụng nút <strong>Kháng cự (Chat với QTV)</strong> để giải trình trực tiếp với Quản trị viên Mẹ.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 7. Tự xóa tài khoản và Thời gian chờ 5 ngày</h4>
+                    <p>Bạn có quyền yêu cầu tự xóa tài khoản tại Trang cá nhân (chờ xóa 5 ngày, tự động khôi phục nếu đăng nhập lại trước 5 ngày; quá 5 ngày dữ liệu sẽ bị xóa vĩnh viễn).</p>
+                </div>
+            `;
 
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 1. Giới thiệu và Chấp thuận điều khoản</h4>
-            <p><strong>Nhịp sống Đồng Nai</strong> là mạng xã hội kết nối cộng đồng nhằm chia sẻ khoảnh khắc, kiến thức văn hóa, địa điểm, ẩm thực và kết bạn an toàn.</p>
-            <p class="mt-1">Khi bạn nhấn nút <em>"Tiếp tục với Google"</em>, hoàn tất bước thiết lập hồ sơ lần đầu hoặc cài đặt và sử dụng ứng dụng PWA Cộng Đồng NSĐN, bạn xác nhận đã đọc, hiểu và đồng ý chịu sự ràng buộc của toàn bộ Điều khoản sử dụng này.</p>
-        </div>
+            const privacyHtml = `
+                <p class="text-xs text-slate-400">Phiên bản 2026 • Minh bạch về thu thập, sử dụng và bảo vệ dữ liệu trên Nhịp sống Đồng Nai.</p>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">1. Nguyên tắc bảo mật và Bảo vệ trẻ em</h4>
+                    <p>Chúng tôi cam kết bảo vệ dữ liệu cá nhân của mọi thành viên, đặc biệt là trẻ em dưới 16 tuổi. Nền tảng <strong>không</strong> lưu trữ ảnh khuôn mặt sinh trắc học, <strong>không</strong> yêu cầu ảnh giấy tờ tùy thân và <strong>không</strong> công khai địa chỉ Gmail hay ngày sinh chính xác của bạn ra cộng đồng.</p>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">2. Dữ liệu chúng tôi thu thập</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li><strong>Xác thực Google OAuth 2.0:</strong> Mã định danh Google và địa chỉ Gmail để đăng nhập an toàn (không truy cập mật khẩu Google của bạn và không tự động lấy ảnh mặt từ tài khoản Google).</li>
+                        <li><strong>Hồ sơ tự nhập:</strong> Tên hiển thị, @username, ngày tháng năm sinh (chỉ dùng nội bộ để phân loại quyền nhắn tin an toàn theo lứa tuổi), tiểu sử và ảnh đại diện bạn tự chọn tải lên.</li>
+                        <li><strong>Nội dung tương tác &amp; kiểm duyệt:</strong> Bài viết, hình ảnh, bình luận, tin nhắn (từ 16 tuổi trở lên), báo cáo vi phạm và lịch sử xử lý an toàn.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-900 mb-1">3. Bảo vệ kỹ thuật</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li>Phiên đăng nhập dùng Cookie <code>HttpOnly</code> có chữ ký HMAC-SHA256 chống giả mạo.</li>
+                        <li>Mọi tệp ảnh tải lên đều được kiểm tra chữ ký định dạng thật (Magic Bytes) và phục vụ kèm chính sách ngăn chặn mã độc thực thi.</li>
+                        <li>Bạn có quyền khóa trang cá nhân, chặn người dùng, thu hồi tin nhắn/bình luận và yêu cầu xóa toàn bộ dữ liệu bất cứ lúc nào.</li>
+                    </ul>
+                </div>
+            `;
 
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 2. Tài khoản thành viên thật và Thiết lập hồ sơ</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Xác thực Google:</strong> Nền tảng chỉ cho phép đăng nhập thông qua tài khoản Google thật (OAuth 2.0) nhằm hạn chế tài khoản ảo, bot và hành vi lừa đảo.</li>
-                <li><strong>Thông tin định danh:</strong> Bạn tự chịu trách nhiệm về tính trung thực của Tên hiển thị, <strong>@username</strong> (3–24 ký tự viết liền không dấu), Ngày tháng năm sinh (được cố định sau khi đăng ký để bảo vệ độ tuổi), Tiểu sử (Bio) và Ảnh đại diện tải lên.</li>
-                <li><strong>Không mạo danh:</strong> Nghiêm cấm sử dụng tên, ảnh đại diện hoặc @username gây nhầm lẫn với cá nhân khác, người nổi tiếng, cơ quan nhà nước hoặc Ban Quản Trị hệ thống.</li>
-            </ul>
-        </div>
+            const bodyEl = document.getElementById('legal-modal-body');
+            bodyEl.innerHTML = type === 'terms' ? termsHtml : privacyHtml;
+            bodyEl.scrollTop = 0;
 
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 3. Mã giới thiệu và Phân hạng tài khoản</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li>Trong quá trình thiết lập hồ sơ lần đầu, bạn có thể nhập <strong>Mã giới thiệu</strong> (không bắt buộc) do Quản trị viên Mẹ phát hành để ghi nhận người giới thiệu, phân loại tài khoản và hưởng đặc quyền tương ứng.</li>
-                <li>Nghiêm cấm hành vi mua bán, trao đổi trái phép hoặc lợi dụng mã giới thiệu để trục lợi, phá hoại cộng đồng.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Kiểm duyệt nghiêm ngặt</h4>
-            <p>Mọi bài viết, bình luận, hồ sơ và tin nhắn của tất cả thành viên (bao gồm cả dưới 16 tuổi và từ 16 tuổi trở lên) đều được kiểm duyệt nghiêm ngặt. Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
-            <ul class="list-disc pl-5 space-y-1 mt-1">
-                <li><strong>Spam, kí tự độc hại và lách luật:</strong> Đăng lặp lại nội dung, dùng kí tự ẩn/Zalgo phá giao diện hoặc cố tình viết biến thể từ ngữ thô tục.</li>
-                <li><strong>Ngôn từ thù ghét, gạ gẫm, tự hại và 18+:</strong> Kỳ thị, xúc phạm, quấy rối, nội dung nhạy cảm 18+, bạo lực hoặc chia sẻ trái phép số điện thoại, đường dẫn ngoài nguy hiểm.</li>
-                <li><strong>Tệp ảnh giả mạo:</strong> Chỉ chấp nhận ảnh hợp lệ (JPG, PNG, WEBP, GIF); nghiêm cấm tải lên tệp mã độc hoặc hình ảnh vi phạm thuần phong mỹ tục.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 5. Quyền riêng tư bài viết, Bảo vệ dưới 16 tuổi và Nhắn tin</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Bảo vệ lứa tuổi dưới 16:</strong> Để đảm bảo an toàn tuyệt đối, tính năng nhắn tin riêng 1-1 bị khóa đối với tài khoản dưới 16 tuổi (cả chiều gửi và chiều nhận). Thành viên dưới 16 tuổi vẫn được tham quan, đăng bài và thảo luận công khai dưới sự bảo vệ của bộ lọc an toàn.</li>
-                <li><strong>Nhắn tin riêng cho thành viên từ 16 tuổi trở lên:</strong> Chỉ mở giữa hai thành viên đều từ 16 tuổi trở lên và đã đồng ý yêu cầu theo dõi nhau; mọi tin nhắn vẫn chịu kiểm duyệt tự động và có thể thu hồi tức thì.</li>
-                <li><strong>Khóa bảo vệ trang cá nhân:</strong> Khi kích hoạt, chỉ người đã đồng ý theo dõi mới xem được bài viết và thông tin chi tiết của bạn.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 6. Tiền kiểm hình ảnh và Xử lý vi phạm</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li>Bài viết chứa hình ảnh có thể được đưa vào hàng chờ để Quản trị viên kiểm duyệt trước khi hiển thị công khai.</li>
-                <li>Tùy mức độ vi phạm, hệ thống và Ban Quản Trị có thể từ chối nội dung, khóa tài khoản có thời hạn hoặc khóa vĩnh viễn. Người dùng bị khóa có quyền sử dụng nút <strong>Kháng cự (Chat với QTV)</strong> để giải trình trực tiếp với Quản trị viên Mẹ.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">Điều 7. Tự xóa tài khoản và Thời gian chờ 5 ngày</h4>
-            <p>Bạn có quyền yêu cầu tự xóa tài khoản tại Trang cá nhân (chờ xóa 5 ngày, tự động khôi phục nếu đăng nhập lại trước 5 ngày; quá 5 ngày dữ liệu sẽ bị xóa vĩnh viễn).</p>
-        </div>
-    `;
-
-    const privacyHtml = `
-        <p class="text-xs text-slate-400">Phiên bản 2026 • Minh bạch về thu thập, sử dụng và bảo vệ dữ liệu trên Nhịp sống Đồng Nai.</p>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">1. Nguyên tắc bảo mật và Bảo vệ trẻ em</h4>
-            <p>Chúng tôi cam kết bảo vệ dữ liệu cá nhân của mọi thành viên, đặc biệt là trẻ em dưới 16 tuổi. Nền tảng <strong>không</strong> lưu trữ ảnh khuôn mặt sinh trắc học, <strong>không</strong> yêu cầu ảnh giấy tờ tùy thân và <strong>không</strong> công khai địa chỉ Gmail hay ngày sinh chính xác của bạn ra cộng đồng.</p>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">2. Dữ liệu chúng tôi thu thập</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li><strong>Xác thực Google OAuth 2.0:</strong> Mã định danh Google và địa chỉ Gmail để đăng nhập an toàn (không truy cập mật khẩu Google của bạn và không tự động lấy ảnh mặt từ tài khoản Google).</li>
-                <li><strong>Hồ sơ tự nhập:</strong> Tên hiển thị, @username, ngày tháng năm sinh (chỉ dùng nội bộ để phân loại quyền nhắn tin an toàn theo lứa tuổi), tiểu sử và ảnh đại diện bạn tự chọn tải lên.</li>
-                <li><strong>Nội dung tương tác &amp; kiểm duyệt:</strong> Bài viết, hình ảnh, bình luận, tin nhắn (từ 16 tuổi trở lên), báo cáo vi phạm và lịch sử xử lý an toàn.</li>
-            </ul>
-        </div>
-
-        <div>
-            <h4 class="font-bold text-slate-900 mb-1">3. Bảo vệ kỹ thuật</h4>
-            <ul class="list-disc pl-5 space-y-1">
-                <li>Phiên đăng nhập dùng Cookie <code>HttpOnly</code> có chữ ký HMAC-SHA256 chống giả mạo.</li>
-                <li>Mọi tệp ảnh tải lên đều được kiểm tra chữ ký định dạng thật (Magic Bytes) và phục vụ kèm chính sách ngăn chặn mã độc thực thi.</li>
-                <li>Bạn có quyền khóa trang cá nhân, chặn người dùng, thu hồi tin nhắn/bình luận và yêu cầu xóa toàn bộ dữ liệu bất cứ lúc nào.</li>
-            </ul>
-        </div>
-    `;
-
-    const bodyEl = document.getElementById('legal-modal-body');
-    bodyEl.innerHTML = type === 'terms' ? termsHtml : privacyHtml;
-    bodyEl.scrollTop = 0;
-
-    const m = document.getElementById('legal-modal');
-    m.classList.remove('hidden');
-    m.classList.add('flex');
-}
+            const m = document.getElementById('legal-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
         function closeLegalModal() { const m = document.getElementById('legal-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
         function showToast(msg, type = 'info') {
             const container = document.getElementById('toast-container');
