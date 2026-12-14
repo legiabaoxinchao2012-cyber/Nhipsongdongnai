@@ -175,6 +175,7 @@
             <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-2 text-sm text-rose-950">
                 <div id="lock-duration-row" class="font-bold"></div>
                 <div id="lock-reason-row" class="leading-relaxed"></div>
+                <p class="text-xs text-rose-700/80 pt-1 border-t border-rose-200/70">Lưu ý: Theo Quy chế cộng đồng, bạn có quyền gửi tối đa <strong>01 đơn khiếu nại</strong> trong vòng <strong>48 giờ</strong> kể từ lúc nhận thông báo khóa.</p>
             </div>
 
             <div class="flex flex-wrap gap-3">
@@ -343,6 +344,15 @@
             </aside>
 
             <main class="lg:col-span-6 py-4 lg:py-5 pb-24 lg:pb-10 min-w-0 px-2 sm:px-0">
+                <div id="interaction-lock-banner" class="hidden mb-4 p-4 rounded-3xl bg-amber-50 border border-amber-300 text-amber-950 shadow-sm items-start gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-comment-slash"></i>
+                    </div>
+                    <div class="text-xs sm:text-sm space-y-0.5">
+                        <div class="font-extrabold text-amber-900">Tài khoản đang bị KHÓA TƯƠNG TÁC (Chế độ chỉ đọc)</div>
+                        <p id="interaction-lock-text" class="leading-relaxed"></p>
+                    </div>
+                </div>
                 <div id="view-feed" class="space-y-4"></div>
                 <div id="view-single-post" class="hidden space-y-4"></div>
                 <div id="view-explore" class="hidden space-y-4"></div>
@@ -470,45 +480,71 @@
         </div>
     </div>
 
-    <div id="lock-user-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
-        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+    <div id="lock-user-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm overflow-y-auto">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 my-auto">
             <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
-                <h3 class="font-display font-bold text-lg text-rose-600"><i class="fa-solid fa-lock mr-2"></i>Khóa tài khoản</h3>
+                <h3 class="font-display font-bold text-lg text-rose-600"><i class="fa-solid fa-lock mr-2"></i>Xử phạt &amp; Khóa tài khoản</h3>
                 <button onclick="closeLockModal()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <form onsubmit="submitLockModal(event)" class="space-y-4">
+            <form onsubmit="submitLockModal(event)" class="space-y-3.5">
                 <p id="lm-target-name" class="text-sm font-bold text-slate-800"></p>
-                <div class="space-y-2 text-sm">
-                    <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
-                        <input type="radio" name="lm_type" value="permanent" checked onchange="toggleLockDurationBox()" class="accent-rose-600">
-                        <div><div class="font-bold text-slate-900">Khóa vĩnh viễn</div><div class="text-xs text-slate-500">Ẩn bài viết và chặn đăng nhập cho đến khi QTV mở khóa.</div></div>
-                    </label>
-                    <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
-                        <input type="radio" name="lm_type" value="timed" onchange="toggleLockDurationBox()" class="accent-amber-600">
-                        <div><div class="font-bold text-slate-900">Khóa theo thời gian cố định</div><div class="text-xs text-slate-500">Tự động mở khóa khi hết thời hạn hoặc khi QTV mở sớm.</div></div>
-                    </label>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Áp dụng theo Quy chế (tự tăng nặng khi tái phạm)</label>
+                    <select id="lm-rule-code" onchange="toggleLockRuleMode()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-brand-500 bg-slate-50">
+                        <option value="">-- Tự nhập thời hạn &amp; hình thức thủ công --</option>
+                        <option value="1.1">1.1 • Spam lặp, flood, ALL CAPS (12h tương tác → 3d → 14d → Vĩnh viễn)</option>
+                        <option value="1.2">1.2 • Sai chuyên mục, giật tít, câu tương tác (24h tương tác → 7d → 30d)</option>
+                        <option value="1.3">1.3 • Seeding, quảng cáo, kéo app khác (3d → 14d → Vĩnh viễn)</option>
+                        <option value="1.4">1.4 • Spam DM hàng loạt / làm phiền người lạ (7d → 30d → Vĩnh viễn)</option>
+                        <option value="2.1">2.1 • Thô tục, chửi thề công khai (24h tương tác → 7d → 30d)</option>
+                        <option value="2.2">2.2 • Viết lái, teencode lách bộ lọc (3d → 14d → Vĩnh viễn)</option>
+                        <option value="2.3">2.3 • Công kích cá nhân, xúc phạm danh dự (7d → 30d → Vĩnh viễn)</option>
+                        <option value="2.4">2.4 • Bắt nạt hội đồng có tổ chức (30d → Vĩnh viễn)</option>
+                        <option value="2.5">2.5 • Ngôn từ thù ghét, kỳ thị (30d → Vĩnh viễn)</option>
+                        <option value="3.1">3.1 • Tên/ảnh/tiểu sử phản cảm (3d → 14d → Vĩnh viễn)</option>
+                        <option value="3.2">3.2 • Mạo danh cá nhân / QTV / tổ chức (30d → Vĩnh viễn)</option>
+                        <option value="3.3">3.3 • Dùng nick clone phá hoại / lách án (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                        <option value="3.4">3.4 • Mua bán TK / dùng bot tự động (30d → Vĩnh viễn)</option>
+                        <option value="4.1">4.1 • Tin giả gây hoang mang cộng đồng (7d → 30d → Vĩnh viễn)</option>
+                        <option value="4.2">4.2 • Lộ ảnh/video/tin nhắn riêng tư người khác (14d → Vĩnh viễn)</option>
+                        <option value="4.3">4.3 • Doxxing lộ địa chỉ, SĐT, CCCD (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                        <option value="5.1">5.1 • Nội dung 18+, đồi trụy, quấy rối trẻ em (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                        <option value="5.2">5.2 • Bạo lực cực đoan, cổ xúy tự tử/tự hại (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                        <option value="5.3">5.3 • Lừa đảo, mã độc, phishing (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                        <option value="5.4">5.4 • Tệ nạn, chất cấm, cờ bạc, cá độ (Vĩnh viễn + Chặn IP/Thiết bị)</option>
+                    </select>
                 </div>
-                <div id="lm-duration-box" class="hidden grid-cols-2 gap-2.5">
-                    <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">Thời lượng</label>
-                        <input id="lm-duration-val" type="number" min="1" max="9999" value="60" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:border-brand-500">
+                <div id="lm-manual-box" class="space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer"><input type="radio" name="lm_mode" value="login" checked class="accent-rose-600"><span class="font-bold">Khóa đăng nhập</span></label>
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer"><input type="radio" name="lm_mode" value="interaction" class="accent-amber-600"><span class="font-bold">Khóa tương tác</span></label>
                     </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">Đơn vị</label>
-                        <select id="lm-duration-unit" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-brand-500">
-                            <option value="1">Phút</option>
-                            <option value="60">Giờ</option>
-                            <option value="1440" selected>Ngày</option>
-                            <option value="43200">Tháng</option>
-                        </select>
+                    <div class="space-y-2 text-sm">
+                        <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 cursor-pointer"><input type="radio" name="lm_type" value="permanent" checked onchange="toggleLockDurationBox()" class="accent-rose-600"><span class="font-bold text-slate-900">Khóa vĩnh viễn</span></label>
+                        <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 cursor-pointer"><input type="radio" name="lm_type" value="timed" onchange="toggleLockDurationBox()" class="accent-amber-600"><span class="font-bold text-slate-900">Khóa theo thời gian cố định</span></label>
                     </div>
+                    <div id="lm-duration-box" class="hidden grid-cols-2 gap-2.5">
+                        <div><label class="block text-xs font-bold text-slate-600 mb-1">Thời lượng</label><input id="lm-duration-val" type="number" min="1" max="9999" value="12" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:border-brand-500"></div>
+                        <div><label class="block text-xs font-bold text-slate-600 mb-1">Đơn vị</label><select id="lm-duration-unit" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-brand-500"><option value="1">Phút</option><option value="60" selected>Giờ</option><option value="1440">Ngày</option><option value="43200">Tháng</option></select></div>
+                    </div>
+                    <label class="flex items-center gap-2 text-xs font-bold text-rose-700 cursor-pointer"><input id="lm-block-device" type="checkbox" class="accent-rose-600"><span>Chặn thêm Thiết bị / IP (chống tạo nick clone)</span></label>
                 </div>
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1">Lý do khóa tài khoản *</label>
-                    <textarea id="lm-reason" rows="3" required maxlength="300" placeholder="Nhập lý do để người dùng biết khi đăng nhập..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm outline-none focus:border-rose-500"></textarea>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Ghi chú / Lý do xử phạt</label>
+                    <textarea id="lm-reason" rows="2" maxlength="300" placeholder="Để trống sẽ tự lấy mô tả chuẩn theo mã Quy chế..." class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-rose-500"></textarea>
                 </div>
-                <button type="submit" class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow">Xác nhận khóa tài khoản</button>
+                <button type="submit" class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow">Xác nhận xử phạt</button>
             </form>
+        </div>
+    </div>
+
+    <div id="violations-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+            <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+                <h3 id="violations-modal-title" class="font-display font-bold text-lg text-slate-900">Lịch sử vi phạm</h3>
+                <button onclick="closeViolationsModal()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="violations-modal-list" class="space-y-2.5 max-h-80 overflow-y-auto"></div>
         </div>
     </div>
 
@@ -621,6 +657,20 @@
             `;
         }
 
+        function syncInteractionLockBanner(iLock) {
+            const banner = document.getElementById('interaction-lock-banner');
+            const txt = document.getElementById('interaction-lock-text');
+            if (!banner || !txt) return;
+            if (iLock && (iLock.interactionLocked || iLock.lockMode === 'interaction')) {
+                txt.textContent = iLock.message || `Còn ${iLock.durationText || ''} (đến ${iLock.untilFormatted || ''}). Lý do: ${iLock.reason || ''}`;
+                banner.classList.remove('hidden');
+                banner.classList.add('flex');
+            } else {
+                banner.classList.add('hidden');
+                banner.classList.remove('flex');
+            }
+        }
+
         async function apiFetch(url, options = {}) {
             const opts = {
                 credentials: 'same-origin',
@@ -631,9 +681,16 @@
 
             const res = await fetch(url, opts);
             const data = await res.json().catch(() => ({}));
-            if (res.status === 403 && data.lock && data.lock.locked) {
+            if (res.status === 403 && ((data.lock && data.lock.locked) || (data.punishment && data.punishment.lockMode === 'login'))) {
                 bootstrapApp();
-                throw new Error(data.error || data.lock.message);
+                throw new Error(data.error || data.lock?.message || data.punishment?.message);
+            }
+            if ((res.status === 403 || res.status === 429) && ((data.lock && data.lock.interactionLocked) || (data.punishment && data.punishment.lockMode === 'interaction'))) {
+                const iLock = data.lock || data.punishment;
+                if (currentUser) {
+                    currentUser.interactionLock = iLock;
+                    syncInteractionLockBanner(iLock);
+                }
             }
             if (res.status === 401 && url !== '/api/auth/me') {
                 currentUser = null;
@@ -736,8 +793,8 @@
             document.getElementById('lock-screen').classList.remove('hidden');
 
             const isPerm = Boolean(lockInfo.permanentBan);
-            document.getElementById('lock-badge').textContent = isPerm ? 'KHÓA VĨNH VIỄN' : 'TẠM KHÓA CÓ THỜN HẠN';
-            document.getElementById('lock-badge').textContent = isPerm ? 'KHÓA VĨNH VIỄN' : 'TẠM KHÓA CÓ THỜI HẠN';
+            const codesStr = Array.isArray(lockInfo.codes) && lockInfo.codes.length ? ` (Mã: ${lockInfo.codes.join(', ')})` : '';
+            document.getElementById('lock-badge').textContent = (isPerm ? 'KHÓA VĨNH VIỄN' : 'TẠM KHÓA CÓ THỜI HẠN') + codesStr;
             document.getElementById('lock-title').textContent = isPerm
                 ? 'Tài khoản của bạn đã bị khóa vĩnh viễn'
                 : 'Tài khoản của bạn đang bị khóa tạm thời';
@@ -748,8 +805,7 @@
                 : `<i class="fa-regular fa-clock mr-1.5"></i>Thời gian khóa: <span class="text-rose-700">Còn ${escapeHtml(lockInfo.durationText || '')}</span> (đến ${escapeHtml(lockInfo.untilFormatted || '')})`;
             document.getElementById('lock-reason-row').innerHTML = `<strong>Lý do khóa:</strong> ${escapeHtml(lockInfo.reason || 'Vi phạm tiêu chuẩn cộng đồng.')}`;
         }
-
-        async function openAppealChat() {
+         async function openAppealChat() {
             try {
                 const res = await fetch('/api/appeals/connect', { method: 'POST', credentials: 'same-origin' });
                 const data = await res.json();
@@ -1027,6 +1083,7 @@
             document.querySelector('[data-route="/messages"]')?.classList.toggle('hidden', under16);
             document.querySelector('[data-mroute="/messages"]')?.classList.toggle('hidden', under16);
 
+            syncInteractionLockBanner(currentUser.interactionLock);
             connectRealtimeSocket();
             refreshBadges();
             renderRightSidebar();
@@ -2480,7 +2537,7 @@
         }
         function closeBlockedModal() { const m = document.getElementById('blocked-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
 
-        // ==================== LOCK / UNLOCK MODAL ====================
+        // ==================== LOCK / UNLOCK & VIOLATIONS MODAL ====================
         function openLockModalFromBtn(btn) {
             const d = btn.dataset;
             openLockModal({
@@ -2494,8 +2551,12 @@
         function openLockModal(ctx) {
             lockModalCtx = ctx;
             document.getElementById('lm-target-name').textContent = `Đối tượng: ${ctx.targetName || ''}`;
+            document.getElementById('lm-rule-code').value = '';
+            document.querySelector('input[name="lm_mode"][value="login"]').checked = true;
             document.querySelector('input[name="lm_type"][value="permanent"]').checked = true;
+            document.getElementById('lm-block-device').checked = false;
             document.getElementById('lm-reason').value = ctx.defaultReason || '';
+            toggleLockRuleMode();
             toggleLockDurationBox();
             const m = document.getElementById('lock-user-modal');
             m.classList.remove('hidden'); m.classList.add('flex');
@@ -2504,6 +2565,10 @@
             lockModalCtx = null;
             const m = document.getElementById('lock-user-modal');
             m.classList.add('hidden'); m.classList.remove('flex');
+        }
+        function toggleLockRuleMode() {
+            const hasRule = Boolean(document.getElementById('lm-rule-code')?.value);
+            document.getElementById('lm-manual-box')?.classList.toggle('hidden', hasRule);
         }
         function toggleLockDurationBox() {
             const val = document.querySelector('input[name="lm_type"]:checked')?.value;
@@ -2514,28 +2579,65 @@
         async function submitLockModal(e) {
             e.preventDefault();
             if (!lockModalCtx) return;
+            const ruleCode = document.getElementById('lm-rule-code')?.value || '';
+            const lockMode = document.querySelector('input[name="lm_mode"]:checked')?.value || 'login';
             const lockType = document.querySelector('input[name="lm_type"]:checked')?.value || 'permanent';
             const val = Number(document.getElementById('lm-duration-val').value || 1);
             const unit = Number(document.getElementById('lm-duration-unit').value || 60);
             const durationMinutes = Math.max(1, val * unit);
+            const blockDevice = Boolean(document.getElementById('lm-block-device')?.checked);
             const reason = document.getElementById('lm-reason').value.trim();
 
+            if (!ruleCode && !reason) {
+                showToast('Vui lòng nhập lý do khóa hoặc chọn mã lỗi theo Quy chế.', 'warning');
+                return;
+            }
+
             try {
-                if (lockModalCtx.mode === 'report' && lockModalCtx.reportId) {
+                if (lockModalCtx.mode === 'report' && lockModalCtx.reportId && !ruleCode) {
                     await apiFetch(`/api/admin/reports/${encodeURIComponent(lockModalCtx.reportId)}/action`, {
                         method: 'POST',
-                        body: JSON.stringify({ action: 'ban_user', lockType, durationMinutes, reason })
+                        body: JSON.stringify({ action: 'ban_user', lockType, lockMode, durationMinutes, reason, blockDevice })
                     });
                 } else if (lockModalCtx.targetId) {
                     await apiFetch(`/api/admin/users/${encodeURIComponent(lockModalCtx.targetId)}/lock`, {
                         method: 'POST',
-                        body: JSON.stringify({ lockType, durationMinutes, reason })
+                        body: JSON.stringify({
+                            code: ruleCode || undefined,
+                            useRuleEngine: Boolean(ruleCode),
+                            lockType, lockMode, durationMinutes, reason, blockDevice
+                        })
                     });
                 }
                 closeLockModal();
-                showToast('Đã khóa tài khoản thành công!', 'success');
+                showToast('Đã áp dụng xử phạt tài khoản!', 'success');
                 renderAdminView();
             } catch (err) { showToast(err.message, 'error'); }
+        }
+        async function viewUserViolations(userId, displayName) {
+            try {
+                const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/violations`);
+                const list = Array.isArray(res.violations) ? res.violations : [];
+                document.getElementById('violations-modal-title').textContent = `Lịch sử vi phạm • ${displayName}`;
+                document.getElementById('violations-modal-list').innerHTML = list.length === 0
+                    ? `<p class="text-sm text-slate-400 text-center py-6">Thành viên này chưa có tiền sử vi phạm nào.</p>`
+                    : list.map(v => `
+                        <div class="p-3 rounded-2xl border ${Number(v.cleared_by_appeal) === 1 ? 'border-slate-200 bg-slate-50 opacity-60' : 'border-rose-200 bg-rose-50/40'} text-xs space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="px-2 py-0.5 rounded-full font-extrabold bg-rose-600 text-white">Mã ${escapeHtml(v.code)}</span>
+                                <span class="text-slate-400">${formatMsgDateTime(Number(v.created_ts) || v.created_at)}</span>
+                            </div>
+                            <p class="font-semibold text-slate-800">${escapeHtml(v.description)}</p>
+                            <p class="text-slate-500">Hình thức: ${v.is_permanent ? 'Vĩnh viễn' : `${Math.round((v.penalty_minutes || 0) / 60 * 10) / 10} giờ`} (${v.lock_mode === 'interaction' ? 'Khóa tương tác' : 'Khóa đăng nhập'}) ${Number(v.cleared_by_appeal) === 1 ? '• <strong class="text-emerald-600">Đã xóa do khiếu nại đúng</strong>' : ''}</p>
+                        </div>
+                    `).join('');
+                const m = document.getElementById('violations-modal');
+                m.classList.remove('hidden'); m.classList.add('flex');
+            } catch (err) { showToast(err.message, 'error'); }
+        }
+        function closeViolationsModal() {
+            const m = document.getElementById('violations-modal');
+            m.classList.add('hidden'); m.classList.remove('flex');
         }
 
         function emitAppealAdminTyping(appealId) {
@@ -2556,7 +2658,6 @@
             const container = document.getElementById('view-admin');
             const isMother = Boolean(currentUser.isMotherAdmin);
 
-            // Lưu lại nội dung đang gõ dở nếu refresh tự động
             const savedDrafts = {};
             let focusedId = '';
             if (preserveInputs) {
@@ -2671,10 +2772,11 @@
                         <div class="space-y-2.5">
                             ${adminUsers.length === 0 ? `<p class="text-center text-sm text-slate-400 py-8">Không tìm thấy tài khoản nào phù hợp.</p>` : ''}
                             ${adminUsers.map(u => {
-                                const canUnlockThis = u.isLocked && !u.pendingDeletion && (isMother || (u.lockedByRole !== 'mother_admin' && !u.permanentBan));
+                                const isAnyLocked = Boolean(u.isLocked || u.isInteractionLocked);
+                                const canUnlockThis = isAnyLocked && !u.pendingDeletion && (isMother || (u.lockedByRole !== 'mother_admin' && !u.permanentBan));
                                 const canLockThis = !u.isMotherAdmin && !u.pendingDeletion && (isMother || u.role !== 'admin');
                                 return `
-                                <div class="p-4 rounded-2xl border ${u.isLocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200'} flex flex-wrap items-center justify-between gap-3">
+                                <div class="p-4 rounded-2xl border ${isAnyLocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200'} flex flex-wrap items-center justify-between gap-3">
                                     <div class="flex items-center gap-3 min-w-0 flex-1">
                                         <img src="${safeMediaUrl(u.avatar)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
                                         <div class="min-w-0">
@@ -2682,16 +2784,19 @@
                                                 <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</span>
                                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${escapeHtml(u.badge)}</span>
                                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.isUnder16 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">${u.isUnder16 ? '&lt; 16t' : '≥ 16t'}</span>
+                                                ${u.violationsCount > 0 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-white">${u.violationsCount} lỗi</span>` : ''}
                                                 ${u.pendingDeletion ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Chờ xóa (${escapeHtml(u.untilFormatted)})</span>`
-                                                    : (u.isLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">${u.permanentBan ? 'Khóa vĩnh viễn' : 'Khóa ' + escapeHtml(u.durationText)}</span>` : '')}
+                                                    : (u.isLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">${u.permanentBan ? 'Khóa vĩnh viễn' : 'Khóa ĐN ' + escapeHtml(u.durationText)}</span>`
+                                                    : (u.isInteractionLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Khóa tương tác ${escapeHtml(u.durationText)}</span>` : ''))}
                                             </div>
                                             <div class="text-xs text-slate-500 truncate">@${escapeHtml(u.username)} • ${escapeHtml(u.email)} ${u.dob ? `• Sinh: ${escapeHtml(formatDobDisplay(u.dob))}` : ''}</div>
-                                            ${u.isLocked ? `<div class="text-xs text-rose-700 mt-1"><strong>Lý do:</strong> ${escapeHtml(u.banReason)} ${!u.permanentBan && !u.pendingDeletion && u.untilFormatted ? `(đến ${escapeHtml(u.untilFormatted)})` : ''}</div>` : ''}
+                                            ${isAnyLocked ? `<div class="text-xs text-rose-700 mt-1"><strong>Lý do:</strong> ${escapeHtml(u.banReason)} ${!u.permanentBan && !u.pendingDeletion && u.untilFormatted ? `(đến ${escapeHtml(u.untilFormatted)})` : ''}</div>` : ''}
                                         </div>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                        <button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="viewUserViolations(this.dataset.uid, this.dataset.uname)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Lịch sử (${u.violationsCount || 0})</button>
                                         ${canUnlockThis ? `<button data-uid="${escapeHtml(u.id)}" onclick="unlockUserAccount(this.dataset.uid)" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow">Bỏ khóa ngay</button>`
-                                            : (!u.isLocked && canLockThis ? `<button data-mode="user" data-target-id="${escapeHtml(u.id)}" data-target-name="${escapeHtml(u.displayName)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}
+                                            : (!isAnyLocked && canLockThis ? `<button data-mode="user" data-target-id="${escapeHtml(u.id)}" data-target-name="${escapeHtml(u.displayName)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}
                                         ${isMother && !u.isMotherAdmin ? `<button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="deleteUserImmediately(this.dataset.uid, this.dataset.uname)" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-trash-can mr-1"></i>Xóa vĩnh viễn</button>` : ''}
                                         ${u.isMotherAdmin ? `<span class="text-[11px] font-bold text-indigo-600">QTV Mẹ (Bất khả xâm phạm)</span>` : ''}
                                     </div>
@@ -2842,7 +2947,7 @@
         }
 
         async function handlePendingPostAction(postId, action) {
-            if (action === 'ban_user' && !confirm('Xác nhận xóa bài viết này và khóa vĩnh viễn tài khoản người đăng?')) return;
+            if (action === 'ban_user' && !confirm('Xác nhận xóa bài viết này và khóa tài khoản người đăng theo Quy chế?')) return;
             try {
                 await apiFetch(`/api/admin/pending-posts/${encodeURIComponent(postId)}/action`, {
                     method: 'POST',
@@ -2851,7 +2956,7 @@
                 showToast(
                     action === 'approve'
                         ? 'Đã duyệt bài viết hiển thị công khai!'
-                        : (action === 'ban_user' ? 'Đã xóa bài viết và khóa tài khoản vi phạm!' : 'Đã từ chối và xóa bài viết.'),
+                        : (action === 'ban_user' ? 'Đã xóa bài viết và xử phạt tài khoản vi phạm!' : 'Đã từ chối và xóa bài viết.'),
                     'success'
                 );
                 renderAdminView();
@@ -2859,7 +2964,11 @@
         }
 
         async function unlockUserAccount(userId) {
-            try { await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/unlock`, { method: 'POST' }); showToast('Đã bỏ khóa tài khoản!', 'success'); renderAdminView(); } catch (err) { showToast(err.message, 'error'); }
+            try {
+                await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/unlock`, { method: 'POST', body: JSON.stringify({ clearViolations: true }) });
+                showToast('Đã bỏ khóa tài khoản!', 'success');
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
         async function deleteUserImmediately(userId, displayName) {
             if (!confirm(`CẢNH BÁO: Bạn có chắc chắn muốn XÓA VĨNH VIỄN ngay lập tức tài khoản "${displayName}" cùng toàn bộ bài viết, ảnh và tin nhắn của họ không? Hành động này không thể hoàn tác!`)) return;
@@ -2883,7 +2992,11 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
         async function resolveAppeal(appealId, unlock) {
-            try { await apiFetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/resolve`, { method: 'POST', body: JSON.stringify({ unlock }) }); showToast(unlock ? 'Đã mở khóa tài khoản & đóng kháng cự!' : 'Đã đóng kháng cự.', 'success'); renderAdminView(); } catch (err) { showToast(err.message, 'error'); }
+            try {
+                await apiFetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/resolve`, { method: 'POST', body: JSON.stringify({ unlock, clearViolations: true }) });
+                showToast(unlock ? 'Đã mở khóa tài khoản, xóa lịch sử lỗi & đóng kháng cự!' : 'Đã đóng kháng cự.', 'success');
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
         async function addSubAdmin(e) {
             e.preventDefault();
@@ -3091,12 +3204,12 @@
                     </ul>
                 </div>
                 <div>
-                    <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Kiểm duyệt nghiêm ngặt</h4>
-                    <p>Mọi bài viết, bình luận, hồ sơ và tin nhắn của tất cả thành viên (bao gồm cả dưới 16 tuổi và từ 16 tuổi trở lên) đều được kiểm duyệt nghiêm ngặt. Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 4. Quy tắc đăng tải nội dung và Kiểm duyệt AI nghiêm ngặt</h4>
+                    <p>Mọi bài viết, bình luận, hồ sơ và tin nhắn của tất cả thành viên đều được hệ thống AI phân tích ngữ cảnh và hình ảnh nghiêm ngặt. Các nội dung và hành vi bị nghiêm cấm tuyệt đối:</p>
                     <ul class="list-disc pl-5 space-y-1 mt-1">
-                        <li><strong>Spam, kí tự độc hại và lách luật:</strong> Đăng lặp lại nội dung, dùng kí tự ẩn/Zalgo phá giao diện hoặc cố tình viết biến thể từ ngữ thô tục.</li>
-                        <li><strong>Ngôn từ thù ghét, gạ gẫm, tự hại và 18+:</strong> Kỳ thị, xúc phạm, quấy rối, nội dung nhạy cảm 18+, bạo lực hoặc chia sẻ trái phép số điện thoại, đường dẫn ngoài nguy hiểm.</li>
-                        <li><strong>Tệp ảnh giả mạo:</strong> Chỉ chấp nhận ảnh hợp lệ (JPG, PNG, WEBP, GIF); nghiêm cấm tải lên tệp mã độc hoặc hình ảnh vi phạm thuần phong mỹ tục.</li>
+                        <li><strong>Spam, flood ký tự, ALL CAPS và lách luật:</strong> Đăng lặp lại nội dung, viết hoa gây nhiễu, quảng cáo/seeding trái phép hoặc cố tình viết lái/teencode để qua mặt bộ lọc.</li>
+                        <li><strong>Ngôn từ thù ghét, công kích, bạo lực và 18+:</strong> Kỳ thị, bắt nạt hội đồng, quấy rối, nội dung 18+, kích động tự hại, chất cấm, cờ bạc, lừa đảo hoặc doxxing (tiết lộ SĐT, CCCD, địa chỉ nhà).</li>
+                        <li><strong>Tệp ảnh giả mạo:</strong> Chỉ chấp nhận ảnh hợp lệ (JPG, PNG, WEBP, GIF); nghiêm cấm tải lên tệp mã độc hoặc hình ảnh vi phạm quy định an toàn.</li>
                     </ul>
                 </div>
                 <div>
@@ -3108,10 +3221,10 @@
                     </ul>
                 </div>
                 <div>
-                    <h4 class="font-bold text-slate-900 mb-1">Điều 6. Tiền kiểm hình ảnh và Xử lý vi phạm</h4>
+                    <h4 class="font-bold text-slate-900 mb-1">Điều 6. Tiền kiểm hình ảnh và Quy chế xử phạt 6 cấp độ</h4>
                     <ul class="list-disc pl-5 space-y-1">
-                        <li>Bài viết chứa hình ảnh có thể được đưa vào hàng chờ để Quản trị viên kiểm duyệt trước khi hiển thị công khai.</li>
-                        <li>Tùy mức độ vi phạm, hệ thống và Ban Quản Trị có thể từ chối nội dung, khóa tài khoản có thời hạn hoặc khóa vĩnh viễn. Người dùng bị khóa có quyền sử dụng nút <strong>Kháng cự (Chat với QTV)</strong> để giải trình trực tiếp với Quản trị viên Mẹ.</li>
+                        <li>Hệ thống áp dụng cơ chế xử lý trực tiếp theo Quy chế cộng đồng (từ Khóa tương tác 12 giờ / 24 giờ cho đến Khóa đăng nhập 3 ngày, 7 ngày, 14–30 ngày hoặc Khóa vĩnh viễn + Chặn thiết bị/IP) và tự động tăng nặng khi tái phạm.</li>
+                        <li>Người dùng bị khóa có quyền gửi tối đa <strong>01 đơn khiếu nại</strong> qua nút <strong>Kháng cự (Chat với QTV)</strong> trong vòng <strong>48 giờ</strong> kể từ thời điểm nhận thông báo khóa.</li>
                     </ul>
                 </div>
                 <div>
@@ -3137,8 +3250,8 @@
                 <div>
                     <h4 class="font-bold text-slate-900 mb-1">3. Bảo vệ kỹ thuật</h4>
                     <ul class="list-disc pl-5 space-y-1">
-                        <li>Phiên đăng nhập dùng Cookie <code>HttpOnly</code> có chữ ký HMAC-SHA256 chống giả mạo.</li>
-                        <li>Mọi tệp ảnh tải lên đều được kiểm tra chữ ký định dạng thật (Magic Bytes) và phục vụ kèm chính sách ngăn chặn mã độc thực thi.</li>
+                        <li>Phiên đăng nhập dùng Cookie <code>HttpOnly</code> có chữ ký HMAC-SHA256 và kiểm soát phiên theo thời gian thực.</li>
+                        <li>Mọi tệp ảnh tải lên đều được kiểm tra chữ ký định dạng thật (Magic Bytes), kiểm duyệt AI Vision và phục vụ kèm chính sách ngăn chặn mã độc thực thi.</li>
                         <li>Bạn có quyền khóa trang cá nhân, chặn người dùng, thu hồi tin nhắn/bình luận và yêu cầu xóa toàn bộ dữ liệu bất cứ lúc nào.</li>
                     </ul>
                 </div>
