@@ -328,6 +328,160 @@ const hmacSha256Hex = async (secret, message) => {
     .join("");
 };
 
+// ==================== BACKBLAZE B2 STORAGE HELPERS ====================
+const hasB2Config = (env) =>
+  Boolean(env?.B2_KEY_ID && env?.B2_APP_KEY && env?.B2_BUCKET_ID && env?.B2_BUCKET_NAME);
+
+const sha1Hex = async (bytes) => {
+  const digest = await crypto.subtle.digest("SHA-1", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+const b2Authorize = async (env, forceRefresh = false) => {
+  const keyId = String(env.B2_KEY_ID || "").trim();
+  const appKey = String(env.B2_APP_KEY || "").trim();
+  const bucketId = String(env.B2_BUCKET_ID || "").trim();
+  const cacheMap = globalThis.__nsdnB2AuthMap || (globalThis.__nsdnB2AuthMap = new Map());
+  const cacheKey = `${keyId}:${bucketId}`;
+
+  if (!forceRefresh) {
+    const cached = cacheMap.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached;
+  }
+
+  const res = await fetch("https://api.backblazeb2.com/b2api/v2/b2_authorize_account", {
+    method: "GET",
+    headers: { Authorization: "Basic " + btoa(`${keyId}:${appKey}`) }
+  });
+  if (!res.ok) {
+    throw new Error(`B2 Auth lỗi (${res.status}): ${await res.text().catch(() => "")}`);
+  }
+  const data = await res.json();
+  const apiUrl = data.apiUrl || data.apiInfo?.storageApi?.apiUrl;
+  const downloadUrl = data.downloadUrl || data.apiInfo?.storageApi?.downloadUrl;
+  const authorizationToken = data.authorizationToken;
+  if (!apiUrl || !downloadUrl || !authorizationToken) {
+    throw new Error("Phản hồi xác thực Backblaze B2 không hợp lệ.");
+  }
+
+  const session = {
+    apiUrl,
+    downloadUrl,
+    authorizationToken,
+    expiresAt: Date.now() + 12 * 3600 * 1000
+  };
+  cacheMap.set(cacheKey, session);
+  return session;
+};
+
+const b2PutObject = async (env, mediaKey, bytes, mimeType) => {
+  const bucketId = String(env.B2_BUCKET_ID || "").trim();
+  const sha1 = await sha1Hex(bytes);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const auth = await b2Authorize(env, attempt > 0);
+    const upUrlRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+      method: "POST",
+      headers: {
+        Authorization: auth.authorizationToken,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ bucketId })
+    });
+
+    if (upUrlRes.status === 401 && attempt === 0) continue;
+    if (!upUrlRes.ok) {
+      throw new Error(`B2 get_upload_url lỗi (${upUrlRes.status})`);
+    }
+    const upUrlData = await upUrlRes.json();
+
+    const uploadRes = await fetch(upUrlData.uploadUrl, {
+      method: "POST",
+      headers: {
+        Authorization: upUrlData.authorizationToken,
+        "X-Bz-File-Name": encodeURIComponent(mediaKey),
+        "Content-Type": mimeType || "image/jpeg",
+        "X-Bz-Content-Sha1": sha1
+      },
+      body: bytes
+    });
+
+    if ((uploadRes.status === 401 || uploadRes.status >= 500) && attempt === 0) continue;
+    if (!uploadRes.ok) {
+      throw new Error(`B2 upload lỗi (${uploadRes.status}): ${await uploadRes.text().catch(() => "")}`);
+    }
+    const uploaded = await uploadRes.json();
+    return { fileId: String(uploaded.fileId || "") };
+  }
+  throw new Error("Không thể tải ảnh lên Backblaze B2.");
+};
+
+const b2GetObject = async (env, mediaKey) => {
+  const bucketName = String(env.B2_BUCKET_NAME || "").trim();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const auth = await b2Authorize(env, attempt > 0);
+    const fileUrl = `${auth.downloadUrl}/file/${encodeURIComponent(bucketName)}/${encodeURIComponent(mediaKey)}`;
+    const res = await fetch(fileUrl, {
+      method: "GET",
+      headers: { Authorization: auth.authorizationToken }
+    });
+    if (res.status === 401 && attempt === 0) continue;
+    if (!res.ok) return null;
+    return res;
+  }
+  return null;
+};
+
+const b2DeleteObject = async (env, mediaKey, knownFileId = "") => {
+  if (!hasB2Config(env) || !mediaKey) return;
+  try {
+    const bucketId = String(env.B2_BUCKET_ID || "").trim();
+    const auth = await b2Authorize(env);
+
+    if (knownFileId) {
+      await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
+        method: "POST",
+        headers: {
+          Authorization: auth.authorizationToken,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ fileName: mediaKey, fileId: knownFileId })
+      });
+      return;
+    }
+
+    const listRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_list_file_versions`, {
+      method: "POST",
+      headers: {
+        Authorization: auth.authorizationToken,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        bucketId,
+        startFileName: mediaKey,
+        prefix: mediaKey,
+        maxFileCount: 10
+      })
+    });
+    if (!listRes.ok) return;
+    const listData = await listRes.json();
+    for (const f of listData?.files || []) {
+      if (f.fileName === mediaKey && f.fileId) {
+        await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
+          method: "POST",
+          headers: {
+            Authorization: auth.authorizationToken,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ fileName: mediaKey, fileId: f.fileId })
+        });
+      }
+    }
+  } catch {}
+};
+
 export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || typeof ctx?.waitUntil !== "function") return;
@@ -354,6 +508,7 @@ export default {
               owner_key TEXT NOT NULL DEFAULT '',
               is_private INTEGER NOT NULL DEFAULT 0,
               ai_scanned INTEGER NOT NULL DEFAULT 0,
+              b2_file_id TEXT NOT NULL DEFAULT '',
               created_at TEXT NOT NULL DEFAULT ''
             )`
           ).run().catch(() => {});
@@ -412,6 +567,7 @@ export default {
                 if (bucket && typeof bucket.delete === "function") {
                   try { await bucket.delete(key); } catch {}
                 }
+                if (hasB2Config(env)) await b2DeleteObject(env, key);
                 await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(key).run().catch(() => {});
               }
               await env.DB.prepare(`DELETE FROM comments WHERE post_id = ?1`).bind(p.id).run().catch(() => {});
@@ -455,6 +611,7 @@ export default {
                 if (bucket && typeof bucket.delete === "function") {
                   try { await bucket.delete(key); } catch {}
                 }
+                if (hasB2Config(env)) await b2DeleteObject(env, key);
                 await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(key).run().catch(() => {});
               }
               await env.DB.prepare(`DELETE FROM comments WHERE post_id = ?1`).bind(post.id).run().catch(() => {});
@@ -471,6 +628,7 @@ export default {
               if (mKey && bucket && typeof bucket.delete === "function") {
                 try { await bucket.delete(mKey); } catch {}
               }
+              if (mKey && hasB2Config(env)) await b2DeleteObject(env, mKey);
               if (mKey) await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(mKey).run().catch(() => {});
             }
 
@@ -479,7 +637,18 @@ export default {
               if (pKey && bucket && typeof bucket.delete === "function") {
                 try { await bucket.delete(pKey); } catch {}
               }
+              if (pKey && hasB2Config(env)) await b2DeleteObject(env, pKey);
               if (pKey) await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(pKey).run().catch(() => {});
+            }
+
+            const ownedB2 = await env.DB.prepare(
+              `SELECT media_key FROM media_assets WHERE LOWER(owner_key) = ?1`
+            ).bind(uKey).all().catch(() => ({ results: [] }));
+            for (const a of ownedB2?.results || []) {
+              if (bucket && typeof bucket.delete === "function") {
+                try { await bucket.delete(a.media_key); } catch {}
+              }
+              if (hasB2Config(env)) await b2DeleteObject(env, a.media_key);
             }
 
             await env.DB.prepare(`DELETE FROM media_assets WHERE LOWER(owner_key) = ?1`).bind(uKey).run().catch(() => {});
@@ -503,7 +672,6 @@ export default {
       })()
     );
   },
-
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const bucket = env.MEDIA || env.BUCKET || env.R2 || null;
@@ -1049,6 +1217,7 @@ export default {
           owner_key TEXT NOT NULL DEFAULT '',
           is_private INTEGER NOT NULL DEFAULT 0,
           ai_scanned INTEGER NOT NULL DEFAULT 0,
+          b2_file_id TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT ''
         )`,
         createNotificationsSql,
@@ -1166,6 +1335,7 @@ export default {
       await ensureColumn(db, "media_assets", "owner_key", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "media_assets", "is_private", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "media_assets", "ai_scanned", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "media_assets", "b2_file_id", "TEXT NOT NULL DEFAULT ''");
 
       await ensureColumn(db, "user_follows", "id", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "user_follows", "status", "TEXT NOT NULL DEFAULT 'accepted'");
@@ -1331,16 +1501,21 @@ export default {
       const key = extractMediaKeyFromUrl(mediaUrlOrKey) || String(mediaUrlOrKey || "").trim().split("/").pop()?.split("?")[0] || "";
       if (!key) return;
 
-      if (expectedOwnerKey && env.DB) {
+      let b2FileId = "";
+      if (env.DB) {
         await ensureSchema(env.DB);
-        const asset = await safeFirst(env.DB, `SELECT owner_key FROM media_assets WHERE media_key = ?1 LIMIT 1`, [key]);
-        if (asset?.owner_key && String(asset.owner_key).toLowerCase() !== String(expectedOwnerKey).toLowerCase()) {
+        const asset = await safeFirst(env.DB, `SELECT owner_key, b2_file_id FROM media_assets WHERE media_key = ?1 LIMIT 1`, [key]);
+        if (expectedOwnerKey && asset?.owner_key && String(asset.owner_key).toLowerCase() !== String(expectedOwnerKey).toLowerCase()) {
           return;
         }
+        b2FileId = String(asset?.b2_file_id || "");
       }
 
       if (bucket && typeof bucket.delete === "function") {
         try { await bucket.delete(key); } catch {}
+      }
+      if (hasB2Config(env)) {
+        await b2DeleteObject(env, key, b2FileId);
       }
       if (env.DB) {
         await safeRun(env.DB, `DELETE FROM media_assets WHERE media_key = ?1`, [key]);
@@ -1403,6 +1578,17 @@ export default {
           }
         } catch {}
       }
+
+      if (hasB2Config(env)) {
+        try {
+          const b2Res = await b2GetObject(env, mediaKey);
+          if (b2Res) {
+            const buf = new Uint8Array(await b2Res.arrayBuffer());
+            const cType = b2Res.headers.get("Content-Type") || mimeType;
+            return { alreadyScanned: aiScanned === 1, mimeType: cType, bytes: buf, mediaKey };
+          }
+        } catch {}
+      }
       return null;
     };
 
@@ -1452,10 +1638,13 @@ export default {
         await deleteMediaEverywhere(profRow.picture);
       }
 
-      const ownedAssets = await safeAll(db, `SELECT media_key FROM media_assets WHERE LOWER(owner_key) = ?1`, [uKey]);
+      const ownedAssets = await safeAll(db, `SELECT media_key, b2_file_id FROM media_assets WHERE LOWER(owner_key) = ?1`, [uKey]);
       for (const a of ownedAssets) {
         if (bucket && typeof bucket.delete === "function") {
           try { await bucket.delete(a.media_key); } catch {}
+        }
+        if (hasB2Config(env)) {
+          await b2DeleteObject(env, a.media_key, a.b2_file_id || "");
         }
       }
 
@@ -1504,7 +1693,6 @@ export default {
         await cleanupExpiredPendingDeletions(env.DB);
       }
     }
-
     // ==================== 3. SUB-ADMINS & USER HYDRATION ====================
     const getSubAdminEmailsSet = async (db) => {
       const set = new Set();
@@ -2440,7 +2628,6 @@ export default {
       }
       return true;
     };
-
     // ==================== 5. POSTS HYDRATION (PARAMETERIZED & SCALABLE) ====================
     const queryRowsByPostIds = async (db, table, selectCols, postIds, extraWhere = "", extraParams = []) => {
       if (!db || !postIds.length) return [];
@@ -3288,7 +3475,6 @@ export default {
         })
       );
     }
-
     // ==================== 7. APPEALS ("KHÁNG CỰ" - 1 LẦN TRONG 48H) + TYPING ====================
     const APPEAL_WINDOW_MS = 48 * 3600 * 1000;
 
@@ -3552,6 +3738,13 @@ export default {
       const isPrivateMedia = Boolean(metaRow && Number(metaRow.is_private || 0) === 1);
       const cacheHeader = isPrivateMedia ? "private, no-store" : "public, max-age=31536000, immutable";
 
+      if (!isPrivateMedia && typeof caches !== "undefined" && caches.default) {
+        try {
+          const cachedRes = await caches.default.match(request);
+          if (cachedRes) return withCors(cachedRes);
+        } catch {}
+      }
+
       if (bucket) {
         const obj = await bucket.get(mediaKey);
         if (!obj && !metaRow?.base64_data) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
@@ -3566,6 +3759,30 @@ export default {
           headers.set("X-Content-Type-Options", "nosniff");
           headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
           return withCors(new Response(obj.body, { status: 200, headers }));
+        }
+      }
+
+      if (hasB2Config(env) && !metaRow?.base64_data) {
+        const b2Res = await b2GetObject(env, mediaKey);
+        if (b2Res) {
+          const cType = String(metaRow?.mime_type || b2Res.headers.get("Content-Type") || "image/jpeg").toLowerCase().split(";")[0].trim();
+          if (!ALLOWED_IMAGE_MIMES.has(cType)) {
+            return withCors(new Response("Định dạng tệp bị chặn.", { status: 403 }));
+          }
+          const headers = new Headers({
+            "Content-Type": cType,
+            "Cache-Control": cacheHeader,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox"
+          });
+          const outRes = new Response(b2Res.body, { status: 200, headers });
+
+          if (!isPrivateMedia && typeof caches !== "undefined" && caches.default) {
+            const toCache = outRes.clone();
+            const cacheTask = caches.default.put(request, toCache).catch(() => {});
+            if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cacheTask);
+          }
+          return withCors(outRes);
         }
       }
 
@@ -3616,7 +3833,8 @@ export default {
 
       try {
         const contentType = request.headers.get("Content-Type") || "";
-        const maxBytes = !isOnboardingUpload && bucket ? 8 * 1024 * 1024 : 1.5 * 1024 * 1024;
+        const hasCloudMedia = Boolean(bucket || hasB2Config(env));
+        const maxBytes = hasCloudMedia ? 5 * 1024 * 1024 : 1.5 * 1024 * 1024;
         const items = [];
         let scopePrivate = url.searchParams.get("scope") === "dm" || url.searchParams.get("private") === "1";
 
@@ -3627,7 +3845,7 @@ export default {
             if (value && typeof value.arrayBuffer === "function") {
               if (value.size > maxBytes) {
                 return jsonErr(
-                  !isOnboardingUpload && bucket ? "Mỗi ảnh tải lên tối đa 8MB." : "Mỗi ảnh tải lên tối đa 1.5MB.",
+                  hasCloudMedia ? "Mỗi ảnh tải lên tối đa 5MB." : "Mỗi ảnh tải lên tối đa 1.5MB.",
                   400
                 );
               }
@@ -3642,7 +3860,7 @@ export default {
           if (match) {
             if (match[2].length > Math.ceil(maxBytes * 1.4)) {
               return jsonErr(
-                !isOnboardingUpload && bucket ? "Mỗi ảnh tải lên tối đa 8MB." : "Mỗi ảnh tải lên tối đa 1.5MB.",
+                hasCloudMedia ? "Mỗi ảnh tải lên tối đa 5MB." : "Mỗi ảnh tải lên tối đa 1.5MB.",
                 400
               );
             }
@@ -3715,6 +3933,16 @@ export default {
                 [mediaKey, realMime, actorKey, isPrivInt, aiScannedInt, new Date().toISOString()]
               );
             }
+          } else if (hasB2Config(env)) {
+            const b2Info = await b2PutObject(env, mediaKey, item.bytes, realMime);
+            if (env.DB) {
+              await ensureSchema(env.DB);
+              await safeRun(
+                env.DB,
+                `INSERT INTO media_assets (media_key, mime_type, base64_data, owner_key, is_private, ai_scanned, b2_file_id, created_at) VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?7)`,
+                [mediaKey, realMime, actorKey, isPrivInt, aiScannedInt, b2Info.fileId || "", new Date().toISOString()]
+              );
+            }
           } else if (env.DB) {
             await ensureSchema(env.DB);
             await safeRun(
@@ -3734,7 +3962,6 @@ export default {
         return jsonErr(`Lỗi tải ảnh: ${String(err)}`, 500);
       }
     }
-
     // ==================== 9. POSTS CRUD, INTERACTIONS & COMMENTS ====================
     if (url.pathname === "/api/posts" && request.method === "GET") {
       const currentUser = await getCurrentUser();
@@ -4941,7 +5168,6 @@ export default {
 
       return jsonOk({ ok: true, user: userObj, posts, likedPosts });
     }
-
     // ==================== 11. NOTIFICATIONS ====================
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       const currentUser = await getCurrentUser();
@@ -5879,7 +6105,6 @@ export default {
         })
       );
     }
-
     // ==================== 13. ADMIN REFERRAL CODES (CHỈ 2 QTV MẸ) ====================
     if (url.pathname === "/api/admin/referrals" && request.method === "GET") {
       const currentUser = await getCurrentUser();
@@ -6368,7 +6593,6 @@ export default {
       );
       return jsonOk({ ok: true, unlocked: unlockUser });
     }
-
     // ==================== 16. REPORTS, PENDING IMAGE POSTS & ADMIN ACTIONS ====================
     if (url.pathname === "/api/reports" && request.method === "POST") {
       const { user, errorRes } = await requireAuthAndUnlocked();
@@ -7079,4 +7303,3 @@ self.addEventListener("fetch", (event) => {
     return jsonErr("Không tìm thấy đường dẫn.", 404);
   }
 };
-
