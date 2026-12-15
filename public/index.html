@@ -702,9 +702,17 @@
         }
 
         async function uploadFilesToServer(fileList, scope = '') {
+            const files = Array.from(fileList || []);
+            if (files.length === 0) return [];
+            for (const f of files) {
+                if (f.size > 5 * 1024 * 1024) {
+                    throw new Error(`Ảnh "${f.name}" vượt quá 5MB. Vui lòng chọn ảnh tối đa 5MB.`);
+                }
+            }
+            showToast('Đang tải ảnh lên, vui lòng chờ...', 'info');
             const fd = new FormData();
             if (scope) fd.append('scope', scope);
-            Array.from(fileList).forEach(f => fd.append('images', f));
+            files.forEach(f => fd.append('images', f));
             const res = await apiFetch('/api/upload', { method: 'POST', body: fd });
             return res.urls || [];
         }
