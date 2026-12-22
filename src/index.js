@@ -192,7 +192,7 @@ const containsProfanityStrictFallback = (rawText) => {
   }
   const profanityAccentedRx = /(?:^|[^\p{L}\p{N}])(đm|đmm|đcm|dmm|dcm|vcl|vkl|clmm|đéo|đĩ|điếm|lồn|cặc|buồi|địt|đụ|đù má|đụ má|địt mẹ|chó đẻ|súc vật|óc chó|khốn nạn|vãi lồn|vãi cặc)(?=$|[^\p{L}\p{N}])/iu;
   const profanityNoAccentSafeRx = /\b(dmm|dcm|vcl|vkl|clmm|dit me|dit con me|du ma|vai lon|vai cac|cho de|suc vat|oc cho|khon nan|con cac|con lon)\b/i;
-  const leetObfuscatedWordRx = /(?:^|\s)(?=[a-z0-9@!$*|]*[01!|34@5$79])(?:l[o0]n|c[a4@]c|d[i1!]t|d[e3]o|b[u]o[i1!]|ch[i1!]ch|d[u]m[a4@])(?=$|\s)/i;
+  const leetObfuscatedWordRx = /(?:^|\s)(?=[a-z0-9@!$*|]{1,40}[01!|34@5$79])(?:l[o0]n|c[a4@]c|d[i1!]t|d[e3]o|b[u]o[i1!]|ch[i1!]ch|d[u]m[a4@])(?=$|\s)/i;
   const obfuscatedCompactRx = /(ditme|ditconme|concac|caiconlon|vailon|vaicac|clmm|sex18|pornhub|xvideos|onlyfans|javhd|xnxx)/i;
 
   if (profanityAccentedRx.test(raw) || profanityAccentedRx.test(spacedRaw) || profanityNoAccentSafeRx.test(spacedNoAccent)) {
@@ -232,7 +232,8 @@ const detectImageMimeFromBytes = (bytes) => {
 
 const extractMediaKeyFromUrl = (rawUrl) => {
   const m = String(rawUrl || "").trim().match(/^\/(?:api\/)?media\/([a-zA-Z0-9._-]+)$/);
-  return m ? m[1] : "";
+  if (!m || m[1].includes("..")) return "";
+  return m[1];
 };
 
 const isSafeUploadedMediaUrl = (rawUrl) => {
@@ -619,7 +620,7 @@ export default {
             }
           }
 
-          // 3. Dọn ảnh mồ côi quá 24 giờ không gắn với bài viết / tin nhắn / avatar nào
+          // 3. Dọn ảnh mồ côi quá 24 giờ không gắn với bài viết / tin nhắn / hỗ trợ / avatar nào
           const cutoff24hIso = new Date(nowMs - 24 * 3600 * 1000).toISOString();
           const oldAssets = await env.DB.prepare(
             `SELECT media_key, b2_file_id FROM media_assets WHERE created_at != '' AND created_at <= ?1 LIMIT 150`
@@ -644,6 +645,11 @@ export default {
             const allDms = await env.DB.prepare(`SELECT image_url FROM direct_messages WHERE image_url != ''`).all().catch(() => ({ results: [] }));
             for (const d of allDms?.results || []) {
               const k = extractMediaKeyFromUrl(d.image_url);
+              if (k) refKeys.add(k);
+            }
+            const allSup = await env.DB.prepare(`SELECT image_url FROM support_messages WHERE image_url != ''`).all().catch(() => ({ results: [] }));
+            for (const s of allSup?.results || []) {
+              const k = extractMediaKeyFromUrl(s.image_url);
               if (k) refKeys.add(k);
             }
             const allAvatars = await env.DB.prepare(`SELECT picture FROM user_profiles WHERE picture != ''`).all().catch(() => ({ results: [] }));
@@ -709,6 +715,16 @@ export default {
               if (mKey) await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(mKey).run().catch(() => {});
             }
 
+            const supImgs = await env.DB.prepare(
+              `SELECT image_url FROM support_messages WHERE image_url != '' AND (LOWER(sender_key) = ?1 OR request_id IN (SELECT id FROM support_requests WHERE LOWER(user_key) = ?1))`
+            ).bind(uKey).all().catch(() => ({ results: [] }));
+            for (const s of supImgs?.results || []) {
+              const sKey = extractMediaKeyFromUrl(s.image_url);
+              if (sKey && bucket && typeof bucket.delete === "function") { try { await bucket.delete(sKey); } catch {} }
+              if (sKey && hasB2Config(env)) await b2DeleteObject(env, sKey);
+              if (sKey) await env.DB.prepare(`DELETE FROM media_assets WHERE media_key = ?1`).bind(sKey).run().catch(() => {});
+            }
+
             if (u.picture) {
               const pKey = extractMediaKeyFromUrl(u.picture);
               if (pKey && bucket && typeof bucket.delete === "function") { try { await bucket.delete(pKey); } catch {} }
@@ -734,6 +750,8 @@ export default {
             await env.DB.prepare(`DELETE FROM conversations WHERE LOWER(user1_key) = ?1 OR LOWER(user2_key) = ?1`).bind(uKey).run().catch(() => {});
             await env.DB.prepare(`DELETE FROM appeal_messages WHERE LOWER(sender_key) = ?1 OR appeal_id IN (SELECT id FROM appeals WHERE LOWER(user_key) = ?1)`).bind(uKey).run().catch(() => {});
             await env.DB.prepare(`DELETE FROM appeals WHERE LOWER(user_key) = ?1`).bind(uKey).run().catch(() => {});
+            await env.DB.prepare(`DELETE FROM support_messages WHERE LOWER(sender_key) = ?1 OR request_id IN (SELECT id FROM support_requests WHERE LOWER(user_key) = ?1)`).bind(uKey).run().catch(() => {});
+            await env.DB.prepare(`DELETE FROM support_requests WHERE LOWER(user_key) = ?1`).bind(uKey).run().catch(() => {});
             await env.DB.prepare(`DELETE FROM reports WHERE LOWER(reporter_key) = ?1`).bind(uKey).run().catch(() => {});
             await env.DB.prepare(`DELETE FROM sub_admins WHERE LOWER(email) = ?1`).bind(uKey).run().catch(() => {});
             await env.DB.prepare(`DELETE FROM user_violations WHERE LOWER(user_key) = ?1`).bind(uKey).run().catch(() => {});
@@ -1096,7 +1114,7 @@ export default {
     };
 
     const ensureSchema = async (db) => {
-      if (!db || globalCache.has("v15")) return;
+      if (!db || globalCache.has("v16")) return;
 
       const createNotificationsSql = `CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY,
@@ -1231,6 +1249,11 @@ export default {
           user_avatar TEXT NOT NULL DEFAULT '',
           assigned_admin_key TEXT NOT NULL DEFAULT '',
           assigned_admin_name TEXT NOT NULL DEFAULT '',
+          claimed_by_key TEXT NOT NULL DEFAULT '',
+          escalated_to_mother INTEGER NOT NULL DEFAULT 0,
+          escalated_by_key TEXT NOT NULL DEFAULT '',
+          escalated_by_name TEXT NOT NULL DEFAULT '',
+          escalated_note TEXT NOT NULL DEFAULT '',
           lock_reason TEXT NOT NULL DEFAULT '',
           locked_at_ref INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL DEFAULT 'open',
@@ -1247,6 +1270,42 @@ export default {
           sender_name TEXT NOT NULL DEFAULT '',
           sender_avatar TEXT NOT NULL DEFAULT '',
           content TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          created_ts INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS support_requests (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL DEFAULT 'live_chat',
+          user_key TEXT NOT NULL DEFAULT '',
+          user_id TEXT NOT NULL DEFAULT '',
+          user_name TEXT NOT NULL DEFAULT '',
+          user_username TEXT NOT NULL DEFAULT '',
+          user_avatar TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT 'general',
+          subject TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'waiting',
+          assigned_admin_key TEXT NOT NULL DEFAULT '',
+          assigned_admin_name TEXT NOT NULL DEFAULT '',
+          assigned_admin_role TEXT NOT NULL DEFAULT '',
+          escalated_to_mother INTEGER NOT NULL DEFAULT 0,
+          escalated_by_key TEXT NOT NULL DEFAULT '',
+          escalated_by_name TEXT NOT NULL DEFAULT '',
+          escalated_note TEXT NOT NULL DEFAULT '',
+          user_typing_until INTEGER NOT NULL DEFAULT 0,
+          admin_typing_until INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT '',
+          created_ts INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS support_messages (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL DEFAULT '',
+          sender_key TEXT NOT NULL DEFAULT '',
+          sender_role TEXT NOT NULL DEFAULT 'user',
+          sender_name TEXT NOT NULL DEFAULT '',
+          sender_avatar TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          image_url TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT '',
           created_ts INTEGER NOT NULL DEFAULT 0
         )`,
@@ -1413,6 +1472,12 @@ export default {
       await ensureColumn(db, "appeals", "user_typing_until", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "appeals", "admin_typing_until", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "appeals", "locked_at_ref", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "appeals", "claimed_by_key", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "appeals", "escalated_to_mother", "INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "appeals", "escalated_by_key", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "appeals", "escalated_by_name", "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, "appeals", "escalated_note", "TEXT NOT NULL DEFAULT ''");
+
       await ensureColumn(db, "media_assets", "owner_key", "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, "media_assets", "is_private", "INTEGER NOT NULL DEFAULT 0");
       await ensureColumn(db, "media_assets", "ai_scanned", "INTEGER NOT NULL DEFAULT 0");
@@ -1482,8 +1547,10 @@ export default {
       await safeRun(db, `CREATE INDEX IF NOT EXISTS idx_notif_recipient ON notifications(recipient_key, is_read, created_ts)`);
       await safeRun(db, `CREATE INDEX IF NOT EXISTS idx_violations_user ON user_violations(user_key, cleared_by_appeal, created_ts)`);
       await safeRun(db, `CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(created_ts)`);
+      await safeRun(db, `CREATE INDEX IF NOT EXISTS idx_support_req_user ON support_requests(user_key, status, updated_at)`);
+      await safeRun(db, `CREATE INDEX IF NOT EXISTS idx_support_msg_req ON support_messages(request_id, created_ts)`);
 
-      globalCache.add("v15");
+      globalCache.add("v16");
     };
 
     const writeAuditLog = async (db, { actorKey = "", actorRole = "", action = "", targetKey = "", details = "", ipHash = "" }) => {
@@ -1550,7 +1617,7 @@ export default {
 
     const deleteMediaEverywhere = async (mediaUrlOrKey, expectedOwnerKey = null) => {
       const key = extractMediaKeyFromUrl(mediaUrlOrKey) || String(mediaUrlOrKey || "").trim().split("/").pop()?.split("?")[0] || "";
-      if (!key) return;
+      if (!key || key.includes("..")) return;
       let b2FileId = "";
       if (env.DB) {
         await ensureSchema(env.DB);
@@ -1581,7 +1648,7 @@ export default {
           return { ok: false, error: "Bạn không có quyền sử dụng tệp hình ảnh của người khác." };
         }
         if (!allowPrivate && Number(row.is_private || 0) === 1) {
-          return { ok: false, error: "Không thể dùng ảnh tin nhắn riêng tư ở khu vực công khai." };
+          return { ok: false, error: "Không thể dùng ảnh riêng tư ở khu vực công khai." };
         }
       }
       return { ok: true };
@@ -1639,6 +1706,8 @@ export default {
       }
       const dmImgs = await safeAll(db, `SELECT image_url FROM direct_messages WHERE (LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1) AND image_url != ''`, [uKey]);
       for (const m of dmImgs) await deleteMediaEverywhere(m.image_url);
+      const supImgs = await safeAll(db, `SELECT image_url FROM support_messages WHERE image_url != '' AND (LOWER(sender_key) = ?1 OR request_id IN (SELECT id FROM support_requests WHERE LOWER(user_key) = ?1))`, [uKey]);
+      for (const s of supImgs) await deleteMediaEverywhere(s.image_url);
       const profRow = await safeFirst(db, `SELECT picture FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`, [uKey]);
       if (profRow?.picture && extractMediaKeyFromUrl(profRow.picture)) await deleteMediaEverywhere(profRow.picture);
       const ownedAssets = await safeAll(db, `SELECT media_key, b2_file_id FROM media_assets WHERE LOWER(owner_key) = ?1`, [uKey]);
@@ -1659,6 +1728,8 @@ export default {
       await safeRun(db, `DELETE FROM conversations WHERE LOWER(user1_key) = ?1 OR LOWER(user2_key) = ?1`, [uKey]);
       await safeRun(db, `DELETE FROM appeal_messages WHERE LOWER(sender_key) = ?1 OR appeal_id IN (SELECT id FROM appeals WHERE LOWER(user_key) = ?1)`, [uKey]);
       await safeRun(db, `DELETE FROM appeals WHERE LOWER(user_key) = ?1`, [uKey]);
+      await safeRun(db, `DELETE FROM support_messages WHERE LOWER(sender_key) = ?1 OR request_id IN (SELECT id FROM support_requests WHERE LOWER(user_key) = ?1)`, [uKey]);
+      await safeRun(db, `DELETE FROM support_requests WHERE LOWER(user_key) = ?1`, [uKey]);
       await safeRun(db, `DELETE FROM reports WHERE LOWER(reporter_key) = ?1`, [uKey]);
       await safeRun(db, `DELETE FROM sub_admins WHERE LOWER(email) = ?1`, [uKey]);
       await safeRun(db, `DELETE FROM user_violations WHERE LOWER(user_key) = ?1`, [uKey]);
@@ -1739,7 +1810,7 @@ export default {
         picture: avatar,
         dob: includePrivate ? dob : "",
         isUnder16: under16,
-        canPrivateChat: !under16,
+        canPrivateChat: !under16 || mother,
         badge: mother ? "Quản trị viên mẹ" : sub ? "Quản trị viên con" : isAdm ? "Quản trị viên" : String(row?.badge || "Thành viên"),
         role: isAdm ? "admin" : "member",
         isMotherAdmin: mother,
@@ -1760,7 +1831,8 @@ export default {
         deletionScheduledAt: includePrivate ? (Number(row?.deletion_scheduled_at || 0) || 0) : 0,
         canManageReferrals: mother,
         canManageSubAdmins: mother,
-        canHandleAppeals: mother,
+        canHandleAppeals: isAdm,
+        canHandleSupport: isAdm,
         canDeleteUsers: mother
       };
     };
@@ -1905,7 +1977,6 @@ export default {
 
       const lock = await checkAccountLock(env.DB, row);
       if (parsed.tv !== undefined && Number(parsed.tv) !== Number(row.token_version || 1)) {
-        // Nếu cookie bị bump token_version do mới bị KHÓA, vẫn cho allowLocked nhận diện để hiện màn hình Kháng cự
         if (allowLocked && lock.locked) {
           const hydratedLocked = formatPublicAuthor(row, {}, subAdminSet, { includePrivate: true });
           return { user: { ...hydratedLocked, isAdmin: hydratedLocked.role === "admin", interactionLock: null, _lockedByTokenMismatch: true }, session: parsed };
@@ -2013,7 +2084,6 @@ export default {
         );
       }
 
-      // Thực thi forceChange (mã 3.1): reset tên, tiểu sử, ảnh đại diện phản cảm
       if (shouldForceChange && current) {
         const safeFallbackName = `Thành viên #${String(current.id || "0000").slice(-4)}`;
         if (current.picture && extractMediaKeyFromUrl(current.picture)) await deleteMediaEverywhere(current.picture);
@@ -2038,7 +2108,6 @@ export default {
         };
       }
 
-      // Cộng nối tiếp vào án tạm thời hiện tại nếu còn hiệu lực
       const existingSuspMs = current?.suspended_until ? Date.parse(current.suspended_until) : 0;
       const existingIntMs = current?.interaction_locked_until ? Date.parse(current.interaction_locked_until) : 0;
       const existingMaxMs = Math.max(Number.isFinite(existingSuspMs) ? existingSuspMs : 0, Number.isFinite(existingIntMs) ? existingIntMs : 0);
@@ -2175,7 +2244,6 @@ export default {
 
       if (clean.length <= 4 && !/[a-zA-ZÀ-ỹ0-9]{2,}/.test(clean)) return { safe: true, codes: [] };
 
-      // Kiểm duyệt toàn bộ tới 3.000 ký tự (không cắt tại 1.200 gây lọt vi phạm đoạn cuối)
       const safeFull = clean.slice(0, 3000).replace(/<\/?user_content>/gi, "");
       const parsed = await runModerationAiWithFallback(
         [
@@ -2215,7 +2283,7 @@ export default {
       }
 
       if (scanBytes && scanBytes.byteLength > 0 && scanBytes.byteLength <= 4 * 1024 * 1024) {
-        const visionMime = scanMime === "image/gif" ? "image/png" : (scanMime || "image/jpeg");
+        const visionMime = ALLOWED_IMAGE_MIMES.has(scanMime) ? scanMime : "image/jpeg";
         const parsed = await runModerationAiWithFallback(
           [
             {
@@ -2329,12 +2397,12 @@ export default {
     };
 
     const loadEnrichedPosts = async (currentUser, opts = {}) => {
-      if (!env.DB) return { posts: [], hasMore: false };
+      if (!env.DB) return { posts: [], hasMore: false, nextCursor: "" };
       await ensureSchema(env.DB);
       const myKey = getUserKey(currentUser);
       const profiles = await loadAllProfiles(env.DB);
       const followSets = await getFollowAndBlockSets(env.DB, myKey);
-      if (opts.mode === "following" && followSets.followingKeys.size === 0) return { posts: [], hasMore: false };
+      if (opts.mode === "following" && followSets.followingKeys.size === 0) return { posts: [], hasMore: false, nextCursor: "" };
 
       const pastedPostId = opts.q ? extractPostIdFromQuery(opts.q) : "";
       const whereParts = [`COALESCE(status, 'approved') = 'approved'`];
@@ -2353,7 +2421,7 @@ export default {
         whereParts.push(`(LOWER(author_key) = ${pRef} OR LOWER(author_email) = ${pRef})`);
       }
       if (opts.onlySaved) {
-        if (!myKey) return { posts: [], hasMore: false };
+        if (!myKey) return { posts: [], hasMore: false, nextCursor: "" };
         whereParts.push(`id IN (SELECT post_id FROM post_reactions WHERE reaction_type = 'bookmark' AND LOWER(user_key) = ${pushParam(myKey)})`);
       }
       if (opts.likedByUserKey) {
@@ -2376,7 +2444,8 @@ export default {
       const rawFetched = await safeAll(env.DB, `SELECT rowid, * FROM posts WHERE ${whereParts.join(" AND ")} ORDER BY rowid DESC LIMIT ${limitVal + 1}`, params);
       const hasMore = rawFetched.length > limitVal;
       const rawPosts = hasMore ? rawFetched.slice(0, limitVal) : rawFetched;
-      if (!rawPosts.length) return { posts: [], hasMore: false };
+      const nextCursor = rawPosts.length ? String(rawPosts[rawPosts.length - 1].id || "") : "";
+      if (!rawPosts.length) return { posts: [], hasMore: false, nextCursor: "" };
 
       const postIds = rawPosts.map((p) => String(p.id));
       const [commentRows, likeRows, repostRows, myBookmarkRows, allPollVotes] = await Promise.all([
@@ -2452,7 +2521,7 @@ export default {
           pinnedCommentId: String(p.pinned_comment_id || "") || null
         });
       }
-      return { posts: enriched, hasMore };
+      return { posts: enriched, hasMore, nextCursor };
     };
 
     const requireAuthAndUnlocked = async () => {
@@ -2469,6 +2538,21 @@ export default {
       }
       const lock = await checkAccountLock(env.DB, user);
       if (lock.locked || lock.interactionLocked) return { errorRes: jsonErr(lock.message, 403, { lock }) };
+      return { user, session, fingerprint: fp };
+    };
+
+    const requireAuthAllowInteractionLocked = async () => {
+      const { user, session } = await getCurrentUserWithSession();
+      if (!user || !session) return { errorRes: jsonErr("Bạn cần đăng nhập Google để thực hiện thao tác này.", 401) };
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+        if (!(await verifyCsrfTokenForCookie(session))) {
+          return { errorRes: jsonErr("Phiên bảo mật (CSRF) không hợp lệ. Vui lòng tải lại trang.", 403) };
+        }
+      }
+      const fp = await getClientFingerprint();
+      if (await isDeviceBlocked(env.DB, fp, user.userKey)) {
+        return { errorRes: jsonErr("Thiết bị này đã bị chặn vĩnh viễn.", 403) };
+      }
       return { user, session, fingerprint: fp };
     };
 
@@ -2762,9 +2846,11 @@ export default {
           await safeFirst(env.DB, `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`, [String(lockedCookieData.userKey).toLowerCase()])
         );
         if (row) {
+          const fp = await getClientFingerprint();
+          const devBlocked = await isDeviceBlocked(env.DB, fp, row.user_key);
           const lock = await checkAccountLock(env.DB, row);
           const hydrated = formatPublicAuthor(row, {}, subAdminSet, { includePrivate: true });
-          if (lock.locked) {
+          if (lock.locked || devBlocked) {
             return jsonOk({
               authenticated: false,
               lockRequired: true,
@@ -2773,6 +2859,7 @@ export default {
             });
           }
           if (Number(row.onboarding_completed || 0) === 1 && row.username) {
+            if (lockedCookieData.jti) await revokeTokenJti(env.DB, lockedCookieData.jti, lockedCookieData.exp);
             const newJti = crypto.randomUUID();
             const sessionCookie = await buildSessionCookie({ ...hydrated, jti: newJti });
             const csrfToken = await computeCsrfTokenForCookie({ jti: newJti, tv: hydrated.tokenVersion });
@@ -2866,6 +2953,7 @@ export default {
 
       if (displayName.length < 2 || displayName.length > 40) return jsonErr("Tên hiển thị phải từ 2 đến 40 ký tự.", 400);
       if (!/^[a-z0-9_]{3,24}$/.test(username)) return jsonErr("Username không hợp lệ (3–24 ký tự a-z, 0-9, _).", 400);
+      if (new Set(["me", "admin", "root", "system", "support", "help", "api", "auth"]).has(username)) return jsonErr("Username này thuộc hệ thống, vui lòng chọn tên khác.", 400);
       if (!isSafeAvatarUrl(avatar)) return jsonErr("Đường dẫn ảnh đại diện không hợp lệ.", 400);
       if (avatar && extractMediaKeyFromUrl(avatar)) {
         const ownCheck = await verifyMediaOwnershipForUser([avatar], userKey);
@@ -2893,7 +2981,7 @@ export default {
         if (await safeFirst(env.DB, `SELECT user_key FROM user_profiles WHERE LOWER(username) = ?1 AND LOWER(user_key) != ?2 LIMIT 1`, [username, userKey])) {
           return jsonErr(`Username @${username} đã có người sử dụng.`, 409);
         }
-        if (referralCodeInput) {
+       if (referralCodeInput) {
           const refRow = await safeFirst(env.DB, `SELECT * FROM referral_codes WHERE UPPER(code) = ?1 LIMIT 1`, [referralCodeInput]);
           if (!refRow) return jsonErr("Mã giới thiệu không hợp lệ hoặc đã bị xóa.", 400);
           refCode = String(refRow.code || ""); refName = String(refRow.referrer_name || ""); refTier = String(refRow.account_tier || "normal"); refPrivilege = String(refRow.privilege_text || "");
@@ -2923,11 +3011,11 @@ export default {
       const newJti = crypto.randomUUID();
       const userObj = {
         id: stableId, userKey, email: userKey, username, handle: username, displayName, name: displayName,
-        avatar, picture: avatar, dob: dobCheck.dob, isUnder16: under16, canPrivateChat: !under16, badge, role,
+        avatar, picture: avatar, dob: dobCheck.dob, isUnder16: under16, canPrivateChat: !under16 || mother, badge, role,
         isMotherAdmin: mother, isSubAdmin: sub, isOnline: true, isProfileLocked: false, tokenVersion: 1, totpEnabled: false,
         bio: "", cover: "from-brand-500 to-sunset-500", pinnedPostId: null, referralCode: refCode, referrerName: refName,
         accountTier: refTier, accountTierLabel: formatAccountTierLabel(refTier), privilegeText: refPrivilege,
-        canManageReferrals: mother, canManageSubAdmins: mother, canHandleAppeals: mother, canDeleteUsers: mother, isAdmin: isAdm
+        canManageReferrals: mother, canManageSubAdmins: mother, canHandleAppeals: isAdm, canHandleSupport: isAdm, canDeleteUsers: mother, isAdmin: isAdm
       };
       const sessionCookie = await buildSessionCookie({ ...userObj, jti: newJti });
       const csrfToken = await computeCsrfTokenForCookie({ jti: newJti, tv: 1 });
@@ -2939,7 +3027,7 @@ export default {
       );
     }
 
-    // ==================== 7. APPEALS ("KHÁNG CỰ" - 1 LẦN TRONG 48H) ====================
+    // ==================== 7. APPEALS ("KHÁNG CỰ" - 1 LẦN TRONG 48H, QTV MẸ & CON, KHÓA 1 NGƯỜI, CHUYỂN CẤP) ====================
     const APPEAL_WINDOW_MS = 48 * 3600 * 1000;
 
     const getLockedActorFromRequest = async () => {
@@ -2952,19 +3040,6 @@ export default {
       const row = await decryptProfileRow(await safeFirst(env.DB, `SELECT * FROM user_profiles WHERE LOWER(user_key) = ?1 OR LOWER(email) = ?1 LIMIT 1`, [key]));
       if (!row) return null;
       return { row, lock: await checkAccountLock(env.DB, row), cookieObj };
-    };
-
-    const pickActiveMotherAdmin = async () => {
-      const mothers = getMotherAdminEmailsList(env);
-      if (!env.DB) return { key: mothers[0], name: "Quản trị viên mẹ", isOnline: false };
-      await ensureSchema(env.DB);
-      const ph = mothers.map((_, i) => `?${i + 1}`).join(", ");
-      const rows = await safeAll(env.DB, `SELECT user_key, name, last_seen_at FROM user_profiles WHERE LOWER(user_key) IN (${ph}) ORDER BY last_seen_at DESC`, mothers);
-      const cutoff = Date.now() - ONLINE_WINDOW_MS;
-      const chosen = rows.find((r) => Number(r.last_seen_at || 0) >= cutoff) || rows[0];
-      return chosen
-        ? { key: String(chosen.user_key).toLowerCase(), name: String(chosen.name || "Quản trị viên mẹ"), isOnline: Number(chosen.last_seen_at || 0) >= cutoff }
-        : { key: mothers[0], name: "Quản trị viên mẹ", isOnline: false };
     };
 
     if (url.pathname === "/api/appeals/connect" && request.method === "POST") {
@@ -2981,25 +3056,36 @@ export default {
         return jsonErr("Đã quá thời hạn 48 giờ kể từ lúc nhận thông báo khóa.", 403);
       }
 
-      const activeAdmin = await pickActiveMotherAdmin();
       if (!appeal) {
         const appealId = `apl_${crypto.randomUUID().slice(0, 12)}`;
         await safeRun(
           env.DB,
-          `INSERT INTO appeals (id, user_key, user_id, user_name, user_username, user_avatar, assigned_admin_key, assigned_admin_name, lock_reason, locked_at_ref, status, user_typing_until, admin_typing_until, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', 0, 0, ?11, ?12)`,
-          [appealId, userKey, row.id || "", row.name || row.email || "Thành viên", row.username || "", row.picture || "", activeAdmin.key, activeAdmin.name, lock.reason || "", lockedAtRef, new Date(nowMs).toISOString(), nowMs]
+          `INSERT INTO appeals (id, user_key, user_id, user_name, user_username, user_avatar, assigned_admin_key, assigned_admin_name, claimed_by_key, escalated_to_mother, lock_reason, locked_at_ref, status, user_typing_until, admin_typing_until, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', 'Ban Quản Trị (Đang chờ tiếp nhận)', '', 0, ?7, ?8, 'open', 0, 0, ?9, ?10)`,
+          [appealId, userKey, row.id || "", row.name || row.email || "Thành viên", row.username || "", row.picture || "", lock.reason || "", lockedAtRef, new Date(nowMs).toISOString(), nowMs]
         );
         appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
-      } else {
-        await safeRun(env.DB, `UPDATE appeals SET assigned_admin_key = ?1, assigned_admin_name = ?2, lock_reason = ?3, updated_at = ?4 WHERE id = ?5`, [activeAdmin.key, activeAdmin.name, lock.reason || "", nowMs, appeal.id]);
-        appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appeal.id]);
       }
 
+      const claimedKey = String(appeal.claimed_by_key || "").toLowerCase();
+      let adminOnline = false;
+      if (claimedKey) {
+        const admRow = await safeFirst(env.DB, `SELECT last_seen_at FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`, [claimedKey]);
+        adminOnline = Boolean(admRow && Number(admRow.last_seen_at || 0) >= nowMs - ONLINE_WINDOW_MS);
+      }
       const messages = await safeAll(env.DB, `SELECT * FROM appeal_messages WHERE appeal_id = ?1 ORDER BY rowid ASC`, [appeal.id]);
       return jsonOk({
         ok: true, unlocked: false,
-        appeal: { id: appeal.id, assignedAdminKey: appeal.assigned_admin_key, assignedAdminName: appeal.assigned_admin_name, assignedAdminOnline: activeAdmin.isOnline, adminTyping: Number(appeal.admin_typing_until || 0) > nowMs, status: appeal.status, lockReason: appeal.lock_reason },
+        appeal: {
+          id: appeal.id,
+          assignedAdminKey: appeal.claimed_by_key || appeal.assigned_admin_key || "",
+          assignedAdminName: appeal.assigned_admin_name || "Ban Quản Trị (Đang chờ tiếp nhận)",
+          assignedAdminOnline: adminOnline,
+          escalatedToMother: Number(appeal.escalated_to_mother || 0) === 1,
+          adminTyping: Number(appeal.admin_typing_until || 0) > nowMs,
+          status: appeal.status,
+          lockReason: appeal.lock_reason
+        },
         messages: messages.map((m) => ({ id: m.id, senderRole: m.sender_role, senderName: m.sender_name, senderAvatar: m.sender_avatar, content: m.content, createdAt: toTs(Number(m.created_ts) || m.created_at) }))
       });
     }
@@ -3013,11 +3099,20 @@ export default {
       if (!appeal) return jsonOk({ ok: true, unlocked: false, appeal: null, messages: [] });
 
       const nowMs = Date.now();
-      const adminRow = await safeFirst(env.DB, `SELECT name, last_seen_at FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`, [String(appeal.assigned_admin_key || "").toLowerCase()]);
+      const claimedKey = String(appeal.claimed_by_key || "").toLowerCase();
+      const adminRow = claimedKey ? await safeFirst(env.DB, `SELECT name, last_seen_at FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`, [claimedKey]) : null;
       const messages = await safeAll(env.DB, `SELECT * FROM appeal_messages WHERE appeal_id = ?1 ORDER BY rowid ASC`, [appeal.id]);
       return jsonOk({
         ok: true, unlocked: false,
-        appeal: { id: appeal.id, assignedAdminKey: appeal.assigned_admin_key, assignedAdminName: adminRow?.name || appeal.assigned_admin_name || "Quản trị viên mẹ", assignedAdminOnline: Boolean(adminRow && Number(adminRow.last_seen_at || 0) >= nowMs - ONLINE_WINDOW_MS), adminTyping: Number(appeal.admin_typing_until || 0) > nowMs, status: appeal.status },
+        appeal: {
+          id: appeal.id,
+          assignedAdminKey: claimedKey,
+          assignedAdminName: adminRow?.name || appeal.assigned_admin_name || "Ban Quản Trị (Đang chờ tiếp nhận)",
+          assignedAdminOnline: Boolean(adminRow && Number(adminRow.last_seen_at || 0) >= nowMs - ONLINE_WINDOW_MS),
+          escalatedToMother: Number(appeal.escalated_to_mother || 0) === 1,
+          adminTyping: Number(appeal.admin_typing_until || 0) > nowMs,
+          status: appeal.status
+        },
         messages: messages.map((m) => ({ id: m.id, senderRole: m.sender_role, senderName: m.sender_name, senderAvatar: m.sender_avatar, content: m.content, createdAt: toTs(Number(m.created_ts) || m.created_at) }))
       });
     }
@@ -3060,15 +3155,269 @@ export default {
       return jsonOk({ ok: true, message: { id: msgId, senderRole: "user", senderName: row.name || row.username || "Thành viên", senderAvatar: row.picture || "", content, createdAt: nowMs } }, 201);
     }
 
+    // ==================== 7.5. SUPPORT CENTER ("TRỢ GIÚP": CHAT TRỰC TIẾP & PHIẾU YÊU CẦU HỖ TRỢ) ====================
+    const formatSupportRequestForUser = async (reqRow, nowMs = Date.now()) => {
+      const msgs = await safeAll(env.DB, `SELECT * FROM support_messages WHERE request_id = ?1 ORDER BY rowid ASC`, [reqRow.id]);
+      const assignedKey = String(reqRow.assigned_admin_key || "").toLowerCase();
+      let assignedOnline = false;
+      if (assignedKey) {
+        const admRow = await safeFirst(env.DB, `SELECT last_seen_at FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`, [assignedKey]);
+        assignedOnline = Boolean(admRow && Number(admRow.last_seen_at || 0) >= nowMs - ONLINE_WINDOW_MS);
+      }
+      return {
+        id: reqRow.id,
+        type: String(reqRow.type || "live_chat"),
+        category: String(reqRow.category || "general"),
+        subject: String(reqRow.subject || ""),
+        status: String(reqRow.status || "waiting"),
+        assignedAdminKey: assignedKey,
+        assignedAdminName: String(reqRow.assigned_admin_name || ""),
+        assignedAdminRole: String(reqRow.assigned_admin_role || ""),
+        assignedAdminOnline: assignedOnline,
+        escalatedToMother: Number(reqRow.escalated_to_mother || 0) === 1,
+        escalatedByName: String(reqRow.escalated_by_name || ""),
+        adminTyping: Number(reqRow.admin_typing_until || 0) > nowMs,
+        createdAt: toTs(Number(reqRow.created_ts) || reqRow.created_at),
+        updatedAt: toTs(Number(reqRow.updated_at) || reqRow.created_at),
+        messages: msgs.map((m) => ({
+          id: m.id,
+          requestId: m.request_id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          senderAvatar: m.sender_avatar,
+          content: m.content,
+          image: String(m.image_url || "") || null,
+          createdAt: toTs(Number(m.created_ts) || m.created_at)
+        }))
+      };
+    };
+
+    if (url.pathname === "/api/support/my" && request.method === "GET") {
+      const { user, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonOk({ ok: true, requests: [] });
+      await ensureSchema(env.DB);
+      await touchPresence(user);
+      const rows = await safeAll(env.DB, `SELECT * FROM support_requests WHERE LOWER(user_key) = ?1 ORDER BY updated_at DESC LIMIT 40`, [user.userKey]);
+      const nowMs = Date.now();
+      const requests = await Promise.all(rows.map((r) => formatSupportRequestForUser(r, nowMs)));
+      return jsonOk({ ok: true, requests });
+    }
+
+    if (url.pathname === "/api/support/requests" && request.method === "POST") {
+      const { user, fingerprint, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const rl = await checkRateLimit(env.DB, `support_create:${user.userKey}`, 10, 300);
+      if (!rl.allowed) return jsonErr(`Bạn gửi yêu cầu hỗ trợ quá nhanh. Chờ ${rl.waitSec} giây.`, 429);
+
+      await touchPresence(user);
+      await ensureSchema(env.DB);
+      const body = await request.json().catch(() => ({}));
+      const reqType = body.type === "ticket" ? "ticket" : "live_chat";
+      const category = sanitizeDangerousText(body.category || "general").slice(0, 60) || "general";
+      const subject = sanitizeDangerousText(body.subject || (reqType === "live_chat" ? "Chat hỗ trợ trực tiếp" : ""));
+      const content = sanitizeDangerousText(body.content || body.message || "");
+      const image = String(body.image || "").trim();
+
+      if (reqType === "ticket" && (subject.length < 3 || subject.length > 140)) {
+        return jsonErr("Tiêu đề phiếu yêu cầu phải từ 3 đến 140 ký tự.", 400);
+      }
+      if (reqType === "ticket" && !content && !image) {
+        return jsonErr("Vui lòng nhập nội dung chi tiết cho phiếu yêu cầu hỗ trợ.", 400);
+      }
+      if (content.length > 2500) return jsonErr("Nội dung hỗ trợ tối đa 2500 ký tự.", 400);
+
+      if (image) {
+        if (!isSafeUploadedMediaUrl(image)) return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
+        const ownCheck = await verifyMediaOwnershipForUser([image], user.userKey, new Set(), true);
+        if (!ownCheck.ok) return jsonErr(ownCheck.error, 403);
+        const nsfw = await inspectMedia18Plus({ mediaUrl: image, channel: "support" });
+        if (nsfw.is18Plus) {
+          await deleteMediaEverywhere(image, user.userKey);
+          const punished = await applyRulePunishment(env.DB, user, nsfw.codes, { customReason: nsfw.reason, channel: "support", fingerprint });
+          return jsonErr(punished.message, 403, { punishment: punished });
+        }
+        const mediaKey = extractMediaKeyFromUrl(image);
+        if (mediaKey) await safeRun(env.DB, `UPDATE media_assets SET is_private = 1 WHERE media_key = ?1`, [mediaKey]);
+      }
+
+      if (subject || content) {
+        const textCheck = await inspectTextViolation(env.DB, user, `${subject} ${content}`.trim(), "support");
+        if (!textCheck.safe && !textCheck.softBlock) {
+          if (image) await deleteMediaEverywhere(image, user.userKey);
+          return jsonErr(textCheck.reason || "Vui lòng giữ lịch sự khi gửi yêu cầu hỗ trợ.", 400);
+        }
+      }
+
+      const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+      if (reqType === "live_chat") {
+        const existingOpen = await safeFirst(
+          env.DB,
+          `SELECT * FROM support_requests WHERE LOWER(user_key) = ?1 AND type = 'live_chat' AND status IN ('waiting', 'active', 'escalated') ORDER BY updated_at DESC LIMIT 1`,
+          [user.userKey]
+        );
+        if (existingOpen) {
+          if (content || image) {
+            await safeRun(
+              env.DB,
+              `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+               VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8, ?9)`,
+              [crypto.randomUUID(), existingOpen.id, user.userKey, user.displayName, user.avatar, content, image, nowIso, nowMs]
+            );
+            await safeRun(env.DB, `UPDATE support_requests SET updated_at = ?1, user_typing_until = 0 WHERE id = ?2`, [nowMs, existingOpen.id]);
+          }
+          const hydratedExisting = await formatSupportRequestForUser(await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [existingOpen.id]), nowMs);
+          return jsonOk({ ok: true, existing: true, request: hydratedExisting });
+        }
+      }
+
+      const reqId = `sup_${crypto.randomUUID().slice(0, 12)}`;
+      await safeRun(
+        env.DB,
+        `INSERT INTO support_requests (
+           id, type, user_key, user_id, user_name, user_username, user_avatar, category, subject,
+           status, assigned_admin_key, assigned_admin_name, assigned_admin_role,
+           escalated_to_mother, escalated_by_key, escalated_by_name, escalated_note,
+           user_typing_until, admin_typing_until, created_at, created_ts, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'waiting', '', '', '', 0, '', '', '', 0, 0, ?10, ?11, ?11)`,
+        [reqId, reqType, user.userKey, user.id, user.displayName, user.username, user.avatar, category, subject || "Chat hỗ trợ trực tiếp", nowIso, nowMs]
+      );
+
+      if (content || image) {
+        await safeRun(
+          env.DB,
+          `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+           VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8, ?9)`,
+          [crypto.randomUUID(), reqId, user.userKey, user.displayName, user.avatar, content, image, nowIso, nowMs]
+        );
+      }
+
+      for (const adminKey of await getAllAdminEmails(env.DB)) {
+        await createNotification({
+          recipientKey: adminKey,
+          actor: user,
+          type: "info",
+          text: reqType === "live_chat" ? "đã gửi yêu cầu Chat hỗ trợ trực tiếp" : `đã gửi Phiếu yêu cầu hỗ trợ: "${subject.slice(0, 45)}"`,
+          targetId: ""
+        });
+      }
+
+      const createdRow = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      return jsonOk({ ok: true, request: await formatSupportRequestForUser(createdRow, nowMs) }, 201);
+    }
+
+    const supSingleMatch = url.pathname.match(/^\/api\/support\/requests\/([^/]+)$/);
+    if (supSingleMatch && request.method === "GET") {
+      const { user, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      await ensureSchema(env.DB);
+      const reqRow = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`, [decodeURIComponent(supSingleMatch[1]), user.userKey]);
+      if (!reqRow) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      return jsonOk({ ok: true, request: await formatSupportRequestForUser(reqRow, Date.now()) });
+    }
+
+    const supTypingMatch = url.pathname.match(/^\/api\/support\/requests\/([^/]+)\/typing$/);
+    if (supTypingMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonOk({ ok: true });
+      const body = await request.json().catch(() => ({}));
+      const reqId = decodeURIComponent(supTypingMatch[1]);
+      await ensureSchema(env.DB);
+      await safeRun(env.DB, `UPDATE support_requests SET user_typing_until = ?1 WHERE id = ?2 AND LOWER(user_key) = ?3 AND status != 'closed'`, [body.isTyping ? Date.now() + 4000 : 0, reqId, user.userKey]);
+      return jsonOk({ ok: true });
+    }
+
+    const supMsgMatch = url.pathname.match(/^\/api\/support\/requests\/([^/]+)\/messages$/);
+    if (supMsgMatch && request.method === "POST") {
+      const { user, fingerprint, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const rl = await checkRateLimit(env.DB, `support_msg:${user.userKey}`, 20, 60);
+      if (!rl.allowed) return jsonErr(`Vui lòng chờ ${rl.waitSec} giây trước khi gửi tiếp.`, 429);
+
+      await touchPresence(user);
+      await ensureSchema(env.DB);
+      const reqId = decodeURIComponent(supMsgMatch[1]);
+      const reqRow = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`, [reqId, user.userKey]);
+      if (!reqRow) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      if (reqRow.status === "closed") return jsonErr("Yêu cầu hỗ trợ này đã đóng.", 403);
+
+      const body = await request.json().catch(() => ({}));
+      const content = sanitizeDangerousText(body.content || body.text || "");
+      const image = String(body.image || "").trim();
+      if (!content && !image) return jsonErr("Vui lòng nhập nội dung tin nhắn.", 400);
+      if (content.length > 2000) return jsonErr("Tin nhắn tối đa 2000 ký tự.", 400);
+
+      if (image) {
+        if (!isSafeUploadedMediaUrl(image)) return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
+        const ownCheck = await verifyMediaOwnershipForUser([image], user.userKey, new Set(), true);
+        if (!ownCheck.ok) return jsonErr(ownCheck.error, 403);
+        const nsfw = await inspectMedia18Plus({ mediaUrl: image, channel: "support" });
+        if (nsfw.is18Plus) {
+          await deleteMediaEverywhere(image, user.userKey);
+          const punished = await applyRulePunishment(env.DB, user, nsfw.codes, { customReason: nsfw.reason, channel: "support", fingerprint });
+          return jsonErr(punished.message, 403, { punishment: punished });
+        }
+        const mediaKey = extractMediaKeyFromUrl(image);
+        if (mediaKey) await safeRun(env.DB, `UPDATE media_assets SET is_private = 1 WHERE media_key = ?1`, [mediaKey]);
+      }
+      if (content) {
+        const check = await inspectTextViolation(env.DB, user, content, "support");
+        if (!check.safe && !check.softBlock) {
+          if (image) await deleteMediaEverywhere(image, user.userKey);
+          return jsonErr(check.reason || "Vui lòng giữ lịch sự khi trao đổi với Quản trị viên.", 400);
+        }
+      }
+
+      const msgId = crypto.randomUUID(), nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+      await safeRun(
+        env.DB,
+        `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8, ?9)`,
+        [msgId, reqId, user.userKey, user.displayName, user.avatar, content, image, nowIso, nowMs]
+      );
+      await safeRun(env.DB, `UPDATE support_requests SET user_typing_until = 0, updated_at = ?1 WHERE id = ?2`, [nowMs, reqId]);
+      return jsonOk({
+        ok: true,
+        message: { id: msgId, requestId: reqId, senderRole: "user", senderName: user.displayName, senderAvatar: user.avatar, content, image: image || null, createdAt: nowMs }
+      }, 201);
+    }
+
+    const supCloseMatch = url.pathname.match(/^\/api\/support\/requests\/([^/]+)\/close$/);
+    if (supCloseMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAuthAllowInteractionLocked();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const reqId = decodeURIComponent(supCloseMatch[1]);
+      await ensureSchema(env.DB);
+      const reqRow = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`, [reqId, user.userKey]);
+      if (!reqRow) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      if (reqRow.status !== "closed") {
+        const nowMs = Date.now();
+        await safeRun(env.DB, `UPDATE support_requests SET status = 'closed', user_typing_until = 0, admin_typing_until = 0, updated_at = ?1 WHERE id = ?2`, [nowMs, reqId]);
+        await safeRun(
+          env.DB,
+          `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+           VALUES (?1, ?2, ?3, 'system', 'Hệ thống', '', ?4, '', ?5, ?6)`,
+          [crypto.randomUUID(), reqId, user.userKey, `${user.displayName} đã đóng yêu cầu hỗ trợ.`, new Date(nowMs).toISOString(), nowMs]
+        );
+      }
+      return jsonOk({ ok: true, closed: true });
+    }
+
     // ==================== 8. MEDIA UPLOAD & FAIL-CLOSED SERVING ====================
     const mediaMatch = url.pathname.match(/^\/(?:api\/)?media\/([a-zA-Z0-9._-]+)$/);
     if (mediaMatch && request.method === "GET") {
       const mediaKey = mediaMatch[1];
+      if (mediaKey.includes("..")) return withCors(new Response("Đường dẫn không hợp lệ.", { status: 400 }));
       let metaRow = null;
       if (env.DB) {
         await ensureSchema(env.DB);
         metaRow = await safeFirst(env.DB, `SELECT mime_type, base64_data, owner_key, is_private FROM media_assets WHERE media_key = ?1 LIMIT 1`, [mediaKey]);
-        if (!metaRow) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 })); // Fail-closed!
+        if (!metaRow) return withCors(new Response("Không tìm thấy ảnh.", { status: 404 }));
       }
 
       if (metaRow && Number(metaRow.is_private || 0) === 1) {
@@ -3083,6 +3432,14 @@ export default {
             [`/api/media/${mediaKey}`, `/media/${mediaKey}`, currentUser.userKey]
           );
           if (dmRef) allowed = true;
+          if (!allowed && currentUser.role === "admin") {
+            const supRef = await safeFirst(
+              env.DB,
+              `SELECT id FROM support_messages WHERE image_url = ?1 OR image_url = ?2 LIMIT 1`,
+              [`/api/media/${mediaKey}`, `/media/${mediaKey}`]
+            );
+            if (supRef) allowed = true;
+          }
         }
         if (!allowed) return withCors(new Response("Không có quyền truy cập hình ảnh này.", { status: 403 }));
       }
@@ -3115,7 +3472,7 @@ export default {
           if (!ALLOWED_IMAGE_MIMES.has(cType)) return withCors(new Response("Định dạng tệp bị chặn.", { status: 403 }));
           const outRes = new Response(b2Res.body, {
             status: 200,
-            headers: { "Content-Type": cType, "Cache-Control": cacheHeader, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" }
+            headers: { "Content-Type": cType, "Cache-Control": cacheHeader, "X-Content-Type-Options": "nosniff", "Content-Security-Policy", "default-src 'none'; sandbox" }
           });
           if (!isPrivateMedia && typeof caches !== "undefined" && caches.default) {
             const cacheTask = caches.default.put(request, outRes.clone()).catch(() => {});
@@ -3154,7 +3511,9 @@ export default {
         if (!(await verifyCsrfTokenForCookie(session))) return jsonErr("Phiên bảo mật (CSRF) không hợp lệ.", 403);
         if (await isDeviceBlocked(env.DB, fp, actorKey)) return jsonErr("Thiết bị này đã bị chặn vĩnh viễn.", 403);
         const lock = await checkAccountLock(env.DB, user);
-        if (lock.locked || lock.interactionLocked) return jsonErr(lock.message, 403, { lock });
+        if (lock.locked) return jsonErr(lock.message, 403, { lock });
+        const preScope = url.searchParams.get("scope") || "";
+        if (lock.interactionLocked && preScope !== "support") return jsonErr(lock.message, 403, { lock });
       }
 
       const rl = await checkRateLimit(env.DB, `upload:${actorKey}`, 10, 60);
@@ -3163,14 +3522,18 @@ export default {
       try {
         const contentType = request.headers.get("Content-Type") || "";
         const hasCloudMedia = Boolean(bucket || hasB2Config(env));
-        // Giới hạn tối đa 4MB để 100% ảnh đều được AI Vision quét (tránh kẽ hở 4–5MB)
         const maxBytes = hasCloudMedia ? 4 * 1024 * 1024 : 1.5 * 1024 * 1024;
         const items = [];
-        let scopePrivate = url.searchParams.get("scope") === "dm" || url.searchParams.get("private") === "1";
+        let scopeVal = url.searchParams.get("scope") || "";
+        let scopePrivate = scopeVal === "dm" || scopeVal === "support" || url.searchParams.get("private") === "1";
 
         if (contentType.includes("multipart/form-data")) {
           const formData = await request.formData();
-          if (formData.get("scope") === "dm" || formData.get("private") === "1") scopePrivate = true;
+          const formScope = String(formData.get("scope") || "");
+          if (formScope === "dm" || formScope === "support" || formData.get("private") === "1") {
+            scopePrivate = true;
+            scopeVal = formScope || scopeVal;
+          }
           for (const [, value] of formData.entries()) {
             if (value && typeof value.arrayBuffer === "function") {
               if (value.size > maxBytes) return jsonErr(hasCloudMedia ? "Mỗi ảnh tải lên tối đa 4MB." : "Mỗi ảnh tải lên tối đa 1.5MB.", 400);
@@ -3179,12 +3542,20 @@ export default {
           }
         } else {
           const body = await request.json().catch(() => ({}));
-          if (body.scope === "dm" || body.private === true) scopePrivate = true;
+          if (body.scope === "dm" || body.scope === "support" || body.private === true) {
+            scopePrivate = true;
+            scopeVal = body.scope || scopeVal;
+          }
           const match = String(body.image || body.url || body.dataUrl || body.base64 || "").trim().match(/^data:([^;]+);base64,(.+)$/);
           if (match) {
             if (match[2].length > Math.ceil(maxBytes * 1.4)) return jsonErr(hasCloudMedia ? "Mỗi ảnh tải lên tối đa 4MB." : "Mỗi ảnh tải lên tối đa 1.5MB.", 400);
             try { items.push({ bytes: b64ToBytes(match[2]) }); } catch { return jsonErr("Dữ liệu ảnh base64 không hợp lệ.", 400); }
           }
+        }
+
+        if (user) {
+          const lockRe = await checkAccountLock(env.DB, user);
+          if (lockRe.interactionLocked && scopeVal !== "support") return jsonErr(lockRe.message, 403, { lock: lockRe });
         }
 
         if (items.length === 0) return jsonErr("Không tìm thấy tệp ảnh tải lên.", 400);
@@ -3252,10 +3623,10 @@ export default {
       const limit = Number(url.searchParams.get("limit") || 30);
       const onlySaved = url.searchParams.get("saved") === "1" || url.searchParams.get("saved") === "true" || url.searchParams.get("bookmarked") === "true";
       try {
-        const { posts, hasMore } = await loadEnrichedPosts(currentUser, { mode, tag, q, category, beforeId, limit, onlySaved });
-        return jsonOk({ ok: true, posts, hasMore });
+        const { posts, hasMore, nextCursor } = await loadEnrichedPosts(currentUser, { mode, tag, q, category, beforeId, limit, onlySaved });
+        return jsonOk({ ok: true, posts, hasMore, nextCursor });
       } catch (err) {
-        return jsonErr(String(err), 500, { posts: [], hasMore: false });
+        return jsonErr(String(err), 500, { posts: [], hasMore: false, nextCursor: "" });
       }
     }
 
@@ -3496,7 +3867,7 @@ export default {
       }
       if (matchedIndex < 0) return jsonErr("Lựa chọn bình chọn không hợp lệ.", 400);
 
-       const existing = await safeFirst(env.DB, `SELECT rowid, option_index, option_id FROM poll_votes WHERE post_id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`, [postId, user.userKey]);
+      const existing = await safeFirst(env.DB, `SELECT rowid, option_index, option_id FROM poll_votes WHERE post_id = ?1 AND LOWER(user_key) = ?2 LIMIT 1`, [postId, user.userKey]);
       if (existing) {
         const sameChoice = existing.option_id ? existing.option_id === matchedId : Number(existing.option_index) === matchedIndex;
         if (sameChoice) {
@@ -3815,6 +4186,7 @@ export default {
       await safeRun(env.DB, `UPDATE comments SET author_name = ?1, author_picture = CASE WHEN ?2 != '' THEN ?2 ELSE author_picture END WHERE LOWER(author_key) = ?3 OR LOWER(author_email) = ?3`, [displayName, avatar, user.userKey]);
       await safeRun(env.DB, `UPDATE notifications SET actor_name = ?1, actor_picture = CASE WHEN ?2 != '' THEN ?2 ELSE actor_picture END WHERE LOWER(actor_key) = ?3 OR LOWER(actor_email) = ?3`, [displayName, avatar, user.userKey]);
       await safeRun(env.DB, `UPDATE direct_messages SET sender_name = ?1, sender_picture = CASE WHEN ?2 != '' THEN ?2 ELSE sender_picture END WHERE LOWER(sender_key) = ?3`, [displayName, avatar, user.userKey]);
+      await safeRun(env.DB, `UPDATE support_messages SET sender_name = ?1, sender_avatar = CASE WHEN ?2 != '' THEN ?2 ELSE sender_avatar END WHERE LOWER(sender_key) = ?3`, [displayName, avatar, user.userKey]);
 
       const updatedUser = { ...user, displayName, name: displayName, bio, avatar: avatar || user.avatar, picture: avatar || user.avatar };
       return jsonOk({ ok: true, user: updatedUser }, 200, { "Set-Cookie": await buildSessionCookie({ ...updatedUser, jti: session.jti }) });
@@ -3885,7 +4257,8 @@ export default {
         await safeRun(env.DB, `UPDATE notifications SET is_read = 1 WHERE LOWER(recipient_key) = ?1 AND LOWER(actor_key) = ?2 AND type = 'follow_request'`, [user.userKey, followerKey]);
         await createNotification({ recipientKey: followerKey, actor: user, type: "follow_accepted", text: "đã đồng ý yêu cầu theo dõi của bạn.", targetId: user.username || user.id });
       }
-      return jsonOk({ ok: true, accepted: true, incomingFollowStatus: "accepted", canMessage: !isUnder16FromDob(user.dob) && !isUnder16FromDob(followerProf.dob) });
+      const isMotherPair = isMotherAdminEmail(user.userKey) || isMotherAdminEmail(followerKey);
+      return jsonOk({ ok: true, accepted: true, incomingFollowStatus: "accepted", canMessage: isMotherPair || (!isUnder16FromDob(user.dob) && !isUnder16FromDob(followerProf.dob)) });
     }
 
     const followRejectMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/follow\/reject$/);
@@ -3936,7 +4309,11 @@ export default {
       const fgRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM user_follows WHERE LOWER(follower_key) = ?1 AND COALESCE(status, 'accepted') = 'accepted'`, [targetKey]);
       const isBlocked = followSets.blockedKeys.has(targetKey) || followSets.blockedByKeys.has(targetKey);
       const followStatus = getFollowStatusLabel(targetKey, followSets), incomingFollowStatus = getIncomingFollowStatusLabel(targetKey, followSets);
-      const canMessage = !isBlocked && currentUser && !isUnder16FromDob(currentUser.dob) && !isUnder16FromDob(prof.dob) && (followStatus === "accepted" || incomingFollowStatus === "accepted");
+      // Không khóa chat với Quản trị viên mẹ dù tài khoản chưa đủ 16 tuổi
+      const isMotherPair = Boolean(currentUser && (isMotherAdminEmail(myKey) || isMotherAdminEmail(targetKey)));
+      const ageOkForDm = isMotherPair || (!isUnder16FromDob(currentUser?.dob) && !isUnder16FromDob(prof.dob));
+      const followOkForDm = isMotherPair || followStatus === "accepted" || incomingFollowStatus === "accepted";
+      const canMessage = !isBlocked && Boolean(currentUser) && ageOkForDm && followOkForDm;
       const canViewContent = !isBlocked && canViewLockedProfileContent(prof, targetKey, myKey, followSets);
       const baseUser = formatPublicAuthor(prof, {}, subAdminSet);
       const userObj = {
@@ -4007,9 +4384,11 @@ export default {
       return jsonOk({ ok: true, unreadCount: 0 });
     }
 
-    // ==================== 12. CONVERSATIONS (AES-256-GCM DM, >= 16 ONLY) & REALTIME ====================
-    const hasAcceptedFollowBetween = async (db, keyA, keyB) => {
-      if (!db || !keyA || !keyB) return false;
+    // ==================== 12. CONVERSATIONS (AES-256-GCM DM, CHO PHÉP QTV MẸ VỚI <16T) & REALTIME ====================
+    const isDmAllowedPair = async (db, keyA, keyB, dobA, dobB) => {
+      const isMotherPair = isMotherAdminEmail(keyA) || isMotherAdminEmail(keyB);
+      if (isMotherPair) return true;
+      if (isUnder16FromDob(dobA) || isUnder16FromDob(dobB)) return false;
       return Boolean(await safeFirst(db, `SELECT rowid FROM user_follows WHERE COALESCE(status, 'accepted') = 'accepted' AND ((LOWER(follower_key) = ?1 AND LOWER(target_key) = ?2) OR (LOWER(follower_key) = ?2 AND LOWER(target_key) = ?1)) LIMIT 1`, [keyA.toLowerCase(), keyB.toLowerCase()]));
     };
 
@@ -4025,10 +4404,17 @@ export default {
     };
 
     const buildConversationsList = async (currentUser) => {
-      if (!currentUser || !env.DB || isUnder16FromDob(currentUser.dob)) return { conversations: [], contacts: [], onlineIds: [] };
+      if (!currentUser || !env.DB) return { conversations: [], contacts: [], onlineIds: [] };
       await ensureSchema(env.DB);
       const profiles = await loadAllProfiles(env.DB), followSets = await getFollowAndBlockSets(env.DB, currentUser.userKey);
+      const userUnder16 = isUnder16FromDob(currentUser.dob);
+      const isMeMother = isMotherAdminEmail(currentUser.userKey);
+      const motherEmails = [...getMotherAdminEmailsList(env), ...getEnvAdminEmails()];
       const acceptedPartnerKeys = new Set([...followSets.followingKeys, ...followSets.acceptedFollowerKeys]);
+      for (const mEmail of motherEmails) {
+        if (mEmail && mEmail !== currentUser.userKey && profiles.byKey.has(mEmail)) acceptedPartnerKeys.add(mEmail);
+      }
+
       const convRows = await safeAll(env.DB, `SELECT * FROM conversations WHERE LOWER(user1_key) = ?1 OR LOWER(user2_key) = ?1 ORDER BY updated_at DESC`, [currentUser.userKey]);
       const msgRows = await safeAll(env.DB, `SELECT * FROM direct_messages WHERE LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1 ORDER BY rowid ASC`, [currentUser.userKey]);
 
@@ -4047,9 +4433,13 @@ export default {
       for (const c of convRows) {
         const u1 = String(c.user1_key || "").toLowerCase(), u2 = String(c.user2_key || "").toLowerCase();
         const partnerKey = u1 === currentUser.userKey ? u2 : u1;
-        if (!partnerKey || followSets.blockedKeys.has(partnerKey) || followSets.blockedByKeys.has(partnerKey) || !acceptedPartnerKeys.has(partnerKey)) continue;
+        const isPartnerMother = isMotherAdminEmail(partnerKey);
+        const isMotherPair = isMeMother || isPartnerMother;
+        if (!partnerKey || followSets.blockedKeys.has(partnerKey) || followSets.blockedByKeys.has(partnerKey)) continue;
+        if (!isMotherPair && !acceptedPartnerKeys.has(partnerKey)) continue;
         const partnerProf = profiles.byKey.get(partnerKey);
-        if (!partnerProf || (!isMotherAdminEmail(partnerProf.user_key) && !isMotherAdminEmail(partnerProf.email) && (Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0)) || isUnder16FromDob(partnerProf.dob)) continue;
+        if (!partnerProf || (!isPartnerMother && (Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0))) continue;
+        if (!isMotherPair && (userUnder16 || isUnder16FromDob(partnerProf.dob))) continue;
 
         const partner = formatPublicAuthor(partnerProf, {}, profiles.subAdminSet);
         const messages = msgsByConv.get(c.id) || [];
@@ -4062,7 +4452,10 @@ export default {
       for (const pKey of acceptedPartnerKeys) {
         if (pKey === currentUser.userKey || followSets.blockedKeys.has(pKey) || followSets.blockedByKeys.has(pKey)) continue;
         const partnerProf = profiles.byKey.get(pKey);
-        if (!partnerProf || (!isMotherAdminEmail(partnerProf.user_key) && !isMotherAdminEmail(partnerProf.email) && (Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0)) || isUnder16FromDob(partnerProf.dob)) continue;
+        const isPartnerMother = isMotherAdminEmail(pKey);
+        const isMotherPair = isMeMother || isPartnerMother;
+        if (!partnerProf || (!isPartnerMother && (Number(partnerProf.permanently_banned || 0) === 1 || Number(partnerProf.deletion_scheduled_at || 0) > 0))) continue;
+        if (!isMotherPair && (userUnder16 || isUnder16FromDob(partnerProf.dob))) continue;
         contacts.push({ partner: formatPublicAuthor(partnerProf, {}, profiles.subAdminSet), conversationId: convByPartnerKey.get(pKey) || null, canMessage: true });
       }
       return { conversations, contacts, onlineIds: Array.from(onlineIdSet) };
@@ -4072,7 +4465,6 @@ export default {
       const currentUser = await getCurrentUser();
       if (!currentUser) return jsonErr("Bạn cần đăng nhập.", 401);
       await touchPresence(currentUser);
-      if (isUnder16FromDob(currentUser.dob)) return jsonOk({ ok: true, conversations: [], contacts: [], onlineIds: [], restrictedUnder16: true });
       const data = await buildConversationsList(currentUser);
       return jsonOk({ ok: true, conversations: data.conversations, contacts: data.contacts, onlineIds: data.onlineIds });
     }
@@ -4081,18 +4473,25 @@ export default {
       const { user, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
-      if (isUnder16FromDob(user.dob)) return jsonErr("Tài khoản dưới 16 tuổi không được phép nhắn tin riêng.", 403);
       await touchPresence(user);
       const body = await request.json().catch(() => ({}));
       const partnerProf = await resolveProfileByAny(env.DB, body.partnerId || body.userId || body.username);
       if (!partnerProf) return jsonErr("Không tìm thấy người dùng.", 404);
-      if (isUnder16FromDob(partnerProf.dob)) return jsonErr("Không thể nhắn tin riêng với tài khoản dưới 16 tuổi.", 403);
       const partnerKey = String(partnerProf.user_key).toLowerCase();
       if (partnerKey === user.userKey) return jsonErr("Không thể tự nhắn tin với chính mình.", 400);
+
+      const isMotherPair = isMotherAdminEmail(user.userKey) || isMotherAdminEmail(partnerKey);
+      if (!isMotherPair) {
+        if (isUnder16FromDob(user.dob)) return jsonErr("Tài khoản dưới 16 tuổi chỉ được nhắn tin riêng với Quản trị viên mẹ.", 403);
+        if (isUnder16FromDob(partnerProf.dob)) return jsonErr("Không thể nhắn tin riêng với tài khoản dưới 16 tuổi.", 403);
+      }
+
       const { blockedKeys, blockedByKeys } = await getFollowAndBlockSets(env.DB, user.userKey);
       if (blockedKeys.has(partnerKey) || blockedByKeys.has(partnerKey)) return jsonErr("Không thể nhắn tin do đã chặn tài khoản.", 403);
       await ensureSchema(env.DB);
-      if (!(await hasAcceptedFollowBetween(env.DB, user.userKey, partnerKey))) return jsonErr("Cần đồng ý theo dõi trước khi nhắn tin.", 403);
+      if (!(await isDmAllowedPair(env.DB, user.userKey, partnerKey, user.dob, partnerProf.dob))) {
+        return jsonErr("Cần đồng ý theo dõi trước khi nhắn tin.", 403);
+      }
 
       const pair = [user.userKey, partnerKey].sort();
       const existing = await safeFirst(env.DB, `SELECT id FROM conversations WHERE LOWER(user1_key) = ?1 AND LOWER(user2_key) = ?2 LIMIT 1`, [pair[0], pair[1]]);
@@ -4106,7 +4505,7 @@ export default {
     const convSeenMatch = url.pathname.match(/^\/api\/conversations\/([^/]+)\/seen$/);
     if (convSeenMatch && request.method === "POST") {
       const { user, session } = await getCurrentUserWithSession();
-      if (!user || !session || !env.DB || isUnder16FromDob(user.dob)) return jsonOk({ ok: true });
+      if (!user || !session || !env.DB) return jsonOk({ ok: true });
       if (!(await verifyCsrfTokenForCookie(session))) return jsonErr("CSRF không hợp lệ.", 403);
       await touchPresence(user);
       await ensureSchema(env.DB);
@@ -4117,12 +4516,14 @@ export default {
     const convTypingMatch = url.pathname.match(/^\/api\/conversations\/([^/]+)\/typing$/);
     if (convTypingMatch && request.method === "POST") {
       const { user, session } = await getCurrentUserWithSession();
-      if (!user || !session || !env.DB || isUnder16FromDob(user.dob)) return jsonOk({ ok: true });
+      if (!user || !session || !env.DB) return jsonOk({ ok: true });
       if (!(await verifyCsrfTokenForCookie(session))) return jsonErr("CSRF không hợp lệ.", 403);
       const convId = decodeURIComponent(convTypingMatch[1]), body = await request.json().catch(() => ({}));
       await ensureSchema(env.DB);
       const conv = await safeFirst(env.DB, `SELECT user1_key, user2_key FROM conversations WHERE id = ?1 LIMIT 1`, [convId]);
       if (!conv || (String(conv.user1_key).toLowerCase() !== user.userKey && String(conv.user2_key).toLowerCase() !== user.userKey)) return jsonErr("Không có quyền.", 403);
+      const otherKey = String(conv.user1_key).toLowerCase() === user.userKey ? String(conv.user2_key).toLowerCase() : String(conv.user1_key).toLowerCase();
+      if (isUnder16FromDob(user.dob) && !isMotherAdminEmail(otherKey)) return jsonOk({ ok: true });
       await safeRun(env.DB, `UPDATE conversations SET typing_user_key = ?1, typing_until = ?2 WHERE id = ?3`, [body.isTyping ? user.userKey : "", body.isTyping ? Date.now() + 4000 : 0, convId]);
       return jsonOk({ ok: true });
     }
@@ -4132,7 +4533,6 @@ export default {
       const { user, fingerprint, errorRes } = await requireAuthAndUnlocked();
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
-      if (isUnder16FromDob(user.dob)) return jsonErr("Tài khoản dưới 16 tuổi không được phép nhắn tin riêng.", 403);
       const rl = await checkRateLimit(env.DB, `dm:${user.userKey}`, 25, 60);
       if (!rl.allowed) return jsonErr(`Bạn gửi tin nhắn quá nhanh. Chờ ${rl.waitSec} giây.`, 429);
 
@@ -4145,10 +4545,18 @@ export default {
       if (u1 !== user.userKey && u2 !== user.userKey) return jsonErr("Bạn không thuộc cuộc trò chuyện này.", 403);
       const recipientKey = u1 === user.userKey ? u2 : u1;
       const partnerProf = await resolveProfileByAny(env.DB, recipientKey);
-      if (!partnerProf || isUnder16FromDob(partnerProf.dob)) return jsonErr("Không thể nhắn tin với tài khoản dưới 16 tuổi.", 403);
+      if (!partnerProf) return jsonErr("Không tìm thấy người nhận.", 404);
+
+      const isMotherPair = isMotherAdminEmail(user.userKey) || isMotherAdminEmail(recipientKey);
+      if (!isMotherPair && (isUnder16FromDob(user.dob) || isUnder16FromDob(partnerProf.dob))) {
+        return jsonErr("Tài khoản dưới 16 tuổi chỉ được nhắn tin riêng với Quản trị viên mẹ.", 403);
+      }
+
       const { blockedKeys, blockedByKeys } = await getFollowAndBlockSets(env.DB, user.userKey);
       if (blockedKeys.has(recipientKey) || blockedByKeys.has(recipientKey)) return jsonErr("Tài khoản đã bị chặn.", 403);
-      if (!(await hasAcceptedFollowBetween(env.DB, user.userKey, recipientKey))) return jsonErr("Cần đồng ý theo dõi trước khi nhắn tin.", 403);
+      if (!(await isDmAllowedPair(env.DB, user.userKey, recipientKey, user.dob, partnerProf.dob))) {
+        return jsonErr("Cần đồng ý theo dõi trước khi nhắn tin.", 403);
+      }
 
       const body = await request.json().catch(() => ({}));
       const text = sanitizeDangerousText(body.text || body.content || ""), image = String(body.image || "").trim();
@@ -4220,87 +4628,170 @@ export default {
       const currentUser = await getCurrentUser();
       const serverNow = Date.now();
       if (!currentUser || !env.DB) {
-        return jsonOk({ ok: true, forceAuthCheck: Boolean(sessionRaw), onlineIds: [], newMessages: [], recalledMessages: [], newNotifs: [], unreadNotifs: 0, appealTypingIds: [], latestAppealUpdate: 0, now: serverNow });
+        return jsonOk({ ok: true, forceAuthCheck: Boolean(sessionRaw), onlineIds: [], newMessages: [], recalledMessages: [], newNotifs: [], unreadNotifs: 0, unreadMsgs: 0, appealTypingIds: [], latestAppealUpdate: 0, newSupportMessages: [], latestSupportUpdate: 0, supportTypingIds: [], pendingSupportCount: 0, now: serverNow });
       }
-      const rl = await checkRateLimit(env.DB, `poll:${currentUser.userKey}`, 45, 60);
+      const rl = await checkRateLimit(env.DB, `poll:${currentUser.userKey}`, 50, 60);
       if (!rl.allowed) return jsonOk({ ok: true, rateLimited: true, now: serverNow });
 
       await ensureSchema(env.DB);
       await touchPresence(currentUser);
       const onlineIds = (await safeAll(env.DB, `SELECT id FROM user_profiles WHERE last_seen_at >= ?1 AND id != ''`, [serverNow - ONLINE_WINDOW_MS])).map((r) => r.id);
       const notifRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM notifications WHERE (LOWER(recipient_key) = ?1 OR LOWER(recipient_key) = ?2) AND is_read = 0`, [currentUser.userKey, String(currentUser.id || "").toLowerCase()]);
+      const unreadMsgRow = await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM direct_messages WHERE LOWER(recipient_key) = ?1 AND is_seen = 0 AND is_recalled = 0`, [currentUser.userKey]);
 
-      const isInit = url.searchParams.get("init") === "1", since = Number(url.searchParams.get("since") || 0), notifSince = Number(url.searchParams.get("notifSince") || 0), convId = String(url.searchParams.get("convId") || "").trim(), userUnder16 = isUnder16FromDob(currentUser.dob);
-      let newNotifs = [], newMessages = [], recalledMessages = [];
+      const isInit = url.searchParams.get("init") === "1";
+      const since = Number(url.searchParams.get("since") || 0);
+      const notifSince = Number(url.searchParams.get("notifSince") || 0);
+      const supSince = Number(url.searchParams.get("supSince") || since || 0);
+      const convId = String(url.searchParams.get("convId") || "").trim();
+      const supId = String(url.searchParams.get("supId") || "").trim();
+      const userUnder16 = isUnder16FromDob(currentUser.dob);
+      const isMeMother = isMotherAdminEmail(currentUser.userKey);
+      let newNotifs = [], newMessages = [], recalledMessages = [], newSupportMessages = [];
 
       if (!isInit && notifSince > 0) {
         const newNotifRows = await safeAll(env.DB, `SELECT id, type, actor_key, actor_id, actor_name, actor_picture, message, target_id, created_ts, created_at FROM notifications WHERE (LOWER(recipient_key) = ?1 OR LOWER(recipient_key) = ?2) AND created_ts > ?3 ORDER BY rowid ASC LIMIT 20`, [currentUser.userKey, String(currentUser.id || "").toLowerCase(), notifSince]);
         newNotifs = newNotifRows.map((n) => ({ id: n.id, type: n.type, actorName: n.actor_name, actorId: n.actor_id, actorAvatar: n.actor_picture, text: n.message, targetId: n.target_id, createdAt: toTs(Number(n.created_ts) || n.created_at) }));
       }
-      if (!userUnder16 && !isInit && since > 0) {
+      if (!isInit && since > 0) {
         const newMsgsRaw = await safeAll(env.DB, `SELECT * FROM direct_messages WHERE (LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1) AND created_ts > ?2 ORDER BY rowid ASC LIMIT 40`, [currentUser.userKey, since]);
+        const filteredMsgs = newMsgsRaw.filter((m) => !userUnder16 || isMeMother || isMotherAdminEmail(m.sender_key) || isMotherAdminEmail(m.recipient_key));
         const senderIdMap = new Map();
-        for (const k of new Set(newMsgsRaw.map((m) => String(m.sender_key || "").toLowerCase()).filter(Boolean))) {
+        for (const k of new Set(filteredMsgs.map((m) => String(m.sender_key || "").toLowerCase()).filter(Boolean))) {
           const p = await safeFirst(env.DB, `SELECT id FROM user_profiles WHERE LOWER(user_key) = ?1 LIMIT 1`, [k]);
           if (p?.id) senderIdMap.set(k, p.id);
         }
-        newMessages = await Promise.all(newMsgsRaw.map((m) => formatDirectMessage(m, senderIdMap.get(String(m.sender_key || "").toLowerCase()) || m.sender_key)));
+        newMessages = await Promise.all(filteredMsgs.map((m) => formatDirectMessage(m, senderIdMap.get(String(m.sender_key || "").toLowerCase()) || m.sender_key)));
         recalledMessages = (await safeAll(env.DB, `SELECT id, conversation_id, recalled_at FROM direct_messages WHERE (LOWER(sender_key) = ?1 OR LOWER(recipient_key) = ?1) AND is_recalled = 1 AND recalled_at > ?2 ORDER BY recalled_at ASC LIMIT 30`, [currentUser.userKey, since])).map((r) => ({ id: r.id, conversationId: r.conversation_id, recalledAt: Number(r.recalled_at || 0) }));
       }
 
-      let pendingReports = null, pendingAppeals = null, pendingPosts = null, latestAppealUpdate = 0, appealTypingIds = [];
-      if (currentUser.role === "admin") {
-        pendingReports = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM reports WHERE COALESCE(status, 'pending') = 'pending'`))?.total || 0);
-        pendingPosts = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'pending'`))?.total || 0);
-        if (currentUser.canHandleAppeals) {
-          const aplMeta = await safeFirst(env.DB, `SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), 0) AS max_u FROM appeals WHERE COALESCE(status, 'open') = 'open'`);
-          pendingAppeals = Number(aplMeta?.total || 0);
-          latestAppealUpdate = Number(aplMeta?.max_u || 0);
-          appealTypingIds = (await safeAll(env.DB, `SELECT id FROM appeals WHERE COALESCE(status, 'open') = 'open' AND user_typing_until > ?1`, [serverNow])).map((a) => a.id);
+      // Realtime Support Messages & Typing (cho cả User & QTV Mẹ/Con)
+      const mySupportMeta = await safeFirst(env.DB, `SELECT COALESCE(MAX(updated_at), 0) AS max_u FROM support_requests WHERE LOWER(user_key) = ?1`, [currentUser.userKey]);
+      let latestSupportUpdate = Number(mySupportMeta?.max_u || 0);
+      let supportTypingIds = [];
+
+      if (!isInit && supSince > 0) {
+        let supMsgRows = [];
+        if (currentUser.role === "admin") {
+          supMsgRows = await safeAll(
+            env.DB,
+            `SELECT m.*, r.user_key AS req_owner, r.assigned_admin_key, r.escalated_to_mother
+             FROM support_messages m
+             JOIN support_requests r ON r.id = m.request_id
+             WHERE m.created_ts > ?1
+               AND (LOWER(r.user_key) = ?2 OR r.assigned_admin_key = '' OR LOWER(r.assigned_admin_key) = ?2)
+             ORDER BY m.rowid ASC LIMIT 40`,
+            [supSince, currentUser.userKey]
+          );
+        } else {
+          supMsgRows = await safeAll(
+            env.DB,
+            `SELECT m.* FROM support_messages m
+             JOIN support_requests r ON r.id = m.request_id
+             WHERE m.created_ts > ?1 AND LOWER(r.user_key) = ?2
+             ORDER BY m.rowid ASC LIMIT 40`,
+            [supSince, currentUser.userKey]
+          );
+        }
+        newSupportMessages = supMsgRows.map((m) => ({
+          id: m.id,
+          requestId: m.request_id,
+          senderKey: String(m.sender_key || "").toLowerCase(),
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          senderAvatar: m.sender_avatar,
+          content: m.content,
+          image: String(m.image_url || "") || null,
+          createdAt: toTs(Number(m.created_ts) || m.created_at)
+        }));
+      }
+
+      if (supId) {
+        const sr = await safeFirst(env.DB, `SELECT user_key, assigned_admin_key, user_typing_until, admin_typing_until FROM support_requests WHERE id = ?1 LIMIT 1`, [supId]);
+        if (sr) {
+          if (String(sr.user_key || "").toLowerCase() === currentUser.userKey && Number(sr.admin_typing_until || 0) > serverNow) {
+            supportTypingIds.push(supId);
+          } else if (currentUser.role === "admin" && Number(sr.user_typing_until || 0) > serverNow) {
+            supportTypingIds.push(supId);
+          }
         }
       }
 
+      let pendingReports = null, pendingAppeals = null, pendingPosts = null, pendingSupportCount = null, latestAppealUpdate = 0, appealTypingIds = [];
+      if (currentUser.role === "admin") {
+        pendingReports = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM reports WHERE COALESCE(status, 'pending') = 'pending'`))?.total || 0);
+        pendingPosts = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'pending'`))?.total || 0);
+
+        const aplMeta = isMeMother
+          ? await safeFirst(env.DB, `SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), 0) AS max_u FROM appeals WHERE COALESCE(status, 'open') = 'open' AND (claimed_by_key = '' OR LOWER(claimed_by_key) = ?1)`, [currentUser.userKey])
+          : await safeFirst(env.DB, `SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), 0) AS max_u FROM appeals WHERE COALESCE(status, 'open') = 'open' AND escalated_to_mother = 0 AND (claimed_by_key = '' OR LOWER(claimed_by_key) = ?1)`, [currentUser.userKey]);
+        pendingAppeals = Number(aplMeta?.total || 0);
+        latestAppealUpdate = Number(aplMeta?.max_u || 0);
+        appealTypingIds = (await safeAll(env.DB, `SELECT id FROM appeals WHERE COALESCE(status, 'open') = 'open' AND user_typing_until > ?1`, [serverNow])).map((a) => a.id);
+
+        const supMeta = isMeMother
+          ? await safeFirst(env.DB, `SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), 0) AS max_u FROM support_requests WHERE status IN ('waiting', 'active', 'escalated') AND (assigned_admin_key = '' OR LOWER(assigned_admin_key) = ?1)`, [currentUser.userKey])
+          : await safeFirst(env.DB, `SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), 0) AS max_u FROM support_requests WHERE status IN ('waiting', 'active') AND escalated_to_mother = 0 AND (assigned_admin_key = '' OR LOWER(assigned_admin_key) = ?1)`, [currentUser.userKey]);
+        pendingSupportCount = Number(supMeta?.total || 0);
+        latestSupportUpdate = Math.max(latestSupportUpdate, Number(supMeta?.max_u || 0));
+
+        const adminSupTyping = (await safeAll(env.DB, `SELECT id FROM support_requests WHERE status != 'closed' AND user_typing_until > ?1`, [serverNow])).map((s) => s.id);
+        supportTypingIds = Array.from(new Set([...supportTypingIds, ...adminSupTyping]));
+      }
+
       let partnerTyping = false, seenInActiveConv = false;
-      if (!userUnder16 && convId) {
+      if (convId) {
         const conv = await safeFirst(env.DB, `SELECT user1_key, user2_key, typing_user_key, typing_until FROM conversations WHERE id = ?1 LIMIT 1`, [convId]);
         if (conv && (String(conv.user1_key || "").toLowerCase() === currentUser.userKey || String(conv.user2_key || "").toLowerCase() === currentUser.userKey)) {
-          if (conv.typing_user_key && String(conv.typing_user_key).toLowerCase() !== currentUser.userKey && Number(conv.typing_until) > serverNow) partnerTyping = true;
-          seenInActiveConv = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM direct_messages WHERE conversation_id = ?1 AND LOWER(sender_key) = ?2 AND is_seen = 0`, [convId, currentUser.userKey]))?.total || 0) === 0;
+          const otherKey = String(conv.user1_key || "").toLowerCase() === currentUser.userKey ? String(conv.user2_key || "").toLowerCase() : String(conv.user1_key || "").toLowerCase();
+          if (!userUnder16 || isMeMother || isMotherAdminEmail(otherKey)) {
+            if (conv.typing_user_key && String(conv.typing_user_key).toLowerCase() !== currentUser.userKey && Number(conv.typing_until) > serverNow) partnerTyping = true;
+            seenInActiveConv = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM direct_messages WHERE conversation_id = ?1 AND LOWER(sender_key) = ?2 AND is_seen = 0`, [convId, currentUser.userKey]))?.total || 0) === 0;
+          }
         }
       }
-      return jsonOk({ ok: true, onlineIds, unreadNotifs: Number(notifRow?.total || 0), newNotifs, pendingReports, pendingAppeals, pendingPosts, latestAppealUpdate, appealTypingIds, newMessages, recalledMessages, partnerTyping, seenInActiveConv, interactionLock: currentUser.interactionLock || null, now: serverNow });
+      return jsonOk({
+        ok: true, onlineIds, unreadNotifs: Number(notifRow?.total || 0), unreadMsgs: Number(unreadMsgRow?.total || 0),
+        newNotifs, pendingReports, pendingAppeals, pendingPosts, pendingSupportCount,
+        latestAppealUpdate, appealTypingIds, newSupportMessages, latestSupportUpdate, supportTypingIds,
+        newMessages, recalledMessages, partnerTyping, seenInActiveConv, interactionLock: currentUser.interactionLock || null, now: serverNow
+      });
     }
 
     if (url.pathname === "/api/realtime-client.js" && request.method === "GET") {
       const js = `(function(){
   window.addEventListener("unhandledrejection",function(ev){var msg=ev&&ev.reason&&ev.reason.message;if(msg&&msg!=="Unauthorized"&&typeof window.showToast==="function")window.showToast(msg,"error");});
   if(!document.getElementById("nsdn-typing-styles")){var s=document.createElement("style");s.id="nsdn-typing-styles";s.textContent="@keyframes nsdnDotBounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}.nsdn-typing-bubble{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:14px;background:rgba(16,185,129,0.1);color:#047857;font-size:12px;font-weight:600;line-height:1}.nsdn-typing-dots{display:inline-flex;align-items:center;gap:3px;height:12px}.nsdn-typing-dots span{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block;animation:nsdnDotBounce 1.2s infinite ease-in-out}.nsdn-typing-dots span:nth-child(2){animation-delay:.18s}.nsdn-typing-dots span:nth-child(3){animation-delay:.36s}";(document.head||document.documentElement).appendChild(s);}
-  var chatTypingLastSent=0,chatTypingStopTimer=null,appealUserTypingLastSent=0,appealUserTypingStopTimer=null,appealAdminTypingLastSent=0,appealAdminTypingStopTimer=null;
+  var chatTypingLastSent=0,chatTypingStopTimer=null,appealUserTypingLastSent=0,appealUserTypingStopTimer=null,appealAdminTypingLastSent=0,appealAdminTypingStopTimer=null,supUserTypingLastSent=0,supUserTypingStopTimer=null,supAdminTypingLastSent=0,supAdminTypingStopTimer=null;
   function postJsonQuiet(ep,payload){fetch(ep,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":window.__nsdnCsrfToken||""},body:JSON.stringify(payload||{})}).catch(function(){});}
   window.NSDN_TYPING={
     renderHtml:function(label){var safe=String(label||"Đang nhập").replace(/[<>&"']/g,"");return '<div class="nsdn-typing-bubble"><span>'+safe+'</span><span class="nsdn-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span></div>';},
     sendChatTyping:function(cid,isT){if(!cid)return;var now=Date.now();if(!isT){clearTimeout(chatTypingStopTimer);chatTypingLastSent=0;postJsonQuiet("/api/conversations/"+encodeURIComponent(cid)+"/typing",{isTyping:false});return;}if(now-chatTypingLastSent>1800){chatTypingLastSent=now;postJsonQuiet("/api/conversations/"+encodeURIComponent(cid)+"/typing",{isTyping:true});}clearTimeout(chatTypingStopTimer);chatTypingStopTimer=setTimeout(function(){chatTypingLastSent=0;postJsonQuiet("/api/conversations/"+encodeURIComponent(cid)+"/typing",{isTyping:false});},3000);},
     sendAppealUserTyping:function(isT){var now=Date.now();if(!isT){clearTimeout(appealUserTypingStopTimer);appealUserTypingLastSent=0;postJsonQuiet("/api/appeals/my/typing",{isTyping:false});return;}if(now-appealUserTypingLastSent>1800){appealUserTypingLastSent=now;postJsonQuiet("/api/appeals/my/typing",{isTyping:true});}clearTimeout(appealUserTypingStopTimer);appealUserTypingStopTimer=setTimeout(function(){appealUserTypingLastSent=0;postJsonQuiet("/api/appeals/my/typing",{isTyping:false});},3000);},
-    sendAppealAdminTyping:function(aid,isT){if(!aid)return;var now=Date.now();if(!isT){clearTimeout(appealAdminTypingStopTimer);appealAdminTypingLastSent=0;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:false});return;}if(now-appealAdminTypingLastSent>1800){appealAdminTypingLastSent=now;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:true});}clearTimeout(appealAdminTypingStopTimer);appealAdminTypingStopTimer=setTimeout(function(){appealAdminTypingLastSent=0;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:false});},3000);}
+    sendAppealAdminTyping:function(aid,isT){if(!aid)return;var now=Date.now();if(!isT){clearTimeout(appealAdminTypingStopTimer);appealAdminTypingLastSent=0;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:false});return;}if(now-appealAdminTypingLastSent>1800){appealAdminTypingLastSent=now;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:true});}clearTimeout(appealAdminTypingStopTimer);appealAdminTypingStopTimer=setTimeout(function(){appealAdminTypingLastSent=0;postJsonQuiet("/api/admin/appeals/"+encodeURIComponent(aid)+"/typing",{isTyping:false});},3000);},
+    sendSupportUserTyping:function(rid,isT){if(!rid)return;var now=Date.now();if(!isT){clearTimeout(supUserTypingStopTimer);supUserTypingLastSent=0;postJsonQuiet("/api/support/requests/"+encodeURIComponent(rid)+"/typing",{isTyping:false});return;}if(now-supUserTypingLastSent>1800){supUserTypingLastSent=now;postJsonQuiet("/api/support/requests/"+encodeURIComponent(rid)+"/typing",{isTyping:true});}clearTimeout(supUserTypingStopTimer);supUserTypingStopTimer=setTimeout(function(){supUserTypingLastSent=0;postJsonQuiet("/api/support/requests/"+encodeURIComponent(rid)+"/typing",{isTyping:false});},3000);},
+    sendSupportAdminTyping:function(rid,isT){if(!rid)return;var now=Date.now();if(!isT){clearTimeout(supAdminTypingStopTimer);supAdminTypingLastSent=0;postJsonQuiet("/api/admin/support/"+encodeURIComponent(rid)+"/typing",{isTyping:false});return;}if(now-supAdminTypingLastSent>1800){supAdminTypingLastSent=now;postJsonQuiet("/api/admin/support/"+encodeURIComponent(rid)+"/typing",{isTyping:true});}clearTimeout(supAdminTypingStopTimer);supAdminTypingStopTimer=setTimeout(function(){supAdminTypingLastSent=0;postJsonQuiet("/api/admin/support/"+encodeURIComponent(rid)+"/typing",{isTyping:false});},3000);}
   };
   window.io=function(){
-    var handlers={},seenMsgIds=new Set(),seenNotifIds=new Set(),seenRecalledIds=new Set(),lastPollTs=0,lastNotifTs=0,initialized=false,lastUnreadNotifs=-1,lastPendingReports=-1,lastPendingAppeals=-1,lastAppealUpdate=-1,lastPendingPosts=-1,lastTypingState=false,lastAppealTypingKey="",closed=false,inFlight=false;
+    var handlers={},seenMsgIds=new Set(),seenNotifIds=new Set(),seenRecalledIds=new Set(),seenSupMsgIds=new Set(),lastPollTs=0,lastNotifTs=0,lastSupTs=0,initialized=false,lastUnreadNotifs=-1,lastUnreadMsgs=-1,lastPendingReports=-1,lastPendingAppeals=-1,lastAppealUpdate=-1,lastPendingPosts=-1,lastPendingSupport=-1,lastSupportUpdate=-1,lastTypingState=false,lastAppealTypingKey="",lastSupportTypingKey="",closed=false,inFlight=false;
     function fire(ev,data){var list=handlers[ev]||[];for(var i=0;i<list.length;i++){try{list[i](data);}catch(e){}}}
     async function poll(){
       if(closed||inFlight||document.visibilityState==="hidden")return;
       inFlight=true;
       try{
         var convId=(typeof activeConversationId!=="undefined"&&activeConversationId)?activeConversationId:"";
-        var qUrl=initialized?"/api/realtime/poll?since="+encodeURIComponent(lastPollTs)+"&notifSince="+encodeURIComponent(lastNotifTs)+"&convId="+encodeURIComponent(convId):"/api/realtime/poll?init=1&convId="+encodeURIComponent(convId);
+        var supId=(typeof activeSupportId!=="undefined"&&activeSupportId)?activeSupportId:"";
+        var qUrl=initialized?"/api/realtime/poll?since="+encodeURIComponent(lastPollTs)+"&notifSince="+encodeURIComponent(lastNotifTs)+"&supSince="+encodeURIComponent(lastSupTs)+"&convId="+encodeURIComponent(convId)+"&supId="+encodeURIComponent(supId):"/api/realtime/poll?init=1&convId="+encodeURIComponent(convId)+"&supId="+encodeURIComponent(supId);
         var res=await fetch(qUrl,{credentials:"same-origin"});if(!res.ok)return;var data=await res.json();
         if(data.forceAuthCheck){fire("auth:force-refresh",{});return;}
-        if(!initialized&&typeof data.now==="number"){initialized=true;lastPollTs=Math.max(1,data.now-3000);lastNotifTs=Math.max(1,data.now-3000);}
+        if(!initialized&&typeof data.now==="number"){initialized=true;lastPollTs=Math.max(1,data.now-3000);lastNotifTs=Math.max(1,data.now-3000);lastSupTs=Math.max(1,data.now-3000);}
         if(Array.isArray(data.onlineIds))fire("presence:list",data.onlineIds);
         var hasNewNotifs=false;
         if(Array.isArray(data.newNotifs)&&data.newNotifs.length>0){var fresh=[];for(var j=0;j<data.newNotifs.length;j++){var n=data.newNotifs[j];if(n&&n.id&&!seenNotifIds.has(n.id)){seenNotifIds.add(n.id);fresh.push(n);hasNewNotifs=true;if(n.type==="follow_request"||n.type==="follow_accepted")fire("follow:updated",n);}}if(fresh.length>0)fire("notification:new",{unreadCount:data.unreadNotifs,notifications:fresh});}
         if(typeof data.unreadNotifs==="number"){if(!hasNewNotifs&&lastUnreadNotifs!==-1&&data.unreadNotifs>lastUnreadNotifs)fire("notification:new",{unreadCount:data.unreadNotifs,notifications:[]});lastUnreadNotifs=data.unreadNotifs;}
+        if(typeof data.unreadMsgs==="number"&&data.unreadMsgs!==lastUnreadMsgs){lastUnreadMsgs=data.unreadMsgs;fire("messages:unread",{unreadMsgs:data.unreadMsgs});}
         if(typeof data.pendingReports==="number"){
-          var badge=document.getElementById("nav-admin-badge"),mBadge=document.getElementById("mobile-admin-badge"),totalB=data.pendingReports+(typeof data.pendingAppeals==="number"?data.pendingAppeals:0)+(typeof data.pendingPosts==="number"?data.pendingPosts:0);
+          var badge=document.getElementById("nav-admin-badge"),mBadge=document.getElementById("mobile-admin-badge"),totalB=data.pendingReports+(typeof data.pendingAppeals==="number"?data.pendingAppeals:0)+(typeof data.pendingPosts==="number"?data.pendingPosts:0)+(typeof data.pendingSupportCount==="number"?data.pendingSupportCount:0);
           if(badge)badge.textContent=totalB;if(mBadge){mBadge.textContent=totalB;mBadge.classList.toggle("hidden",totalB===0);}
           if(lastPendingReports!==-1&&data.pendingReports>lastPendingReports&&typeof window.showToast==="function")window.showToast("Có báo cáo vi phạm mới cần duyệt!","warning");
           lastPendingReports=data.pendingReports;
@@ -4311,19 +4802,26 @@ export default {
         }
         if(typeof data.pendingAppeals==="number"){
           var aplChanged=(lastPendingAppeals!==-1&&data.pendingAppeals!==lastPendingAppeals)||(lastAppealUpdate!==-1&&typeof data.latestAppealUpdate==="number"&&data.latestAppealUpdate!==lastAppealUpdate);
-          if(lastPendingAppeals!==-1&&data.pendingAppeals>lastPendingAppeals&&typeof window.showToast==="function")window.showToast("Có đơn kháng cự mới từ tài khoản bị khóa!","warning");
+          if(lastPendingAppeals!==-1&&data.pendingAppeals>lastPendingAppeals&&typeof window.showToast==="function")window.showToast("Có đơn kháng cự mới cần hỗ trợ!","warning");
           lastPendingAppeals=data.pendingAppeals;if(typeof data.latestAppealUpdate==="number")lastAppealUpdate=data.latestAppealUpdate;
           if(aplChanged)fire("appeal:refresh",{count:data.pendingAppeals});
         }
         if(Array.isArray(data.appealTypingIds)){var ak=data.appealTypingIds.join(",");if(ak!==lastAppealTypingKey){lastAppealTypingKey=ak;fire("appeal:typing",{appealIds:data.appealTypingIds});}}
+        var supChanged=(lastPendingSupport!==-1&&typeof data.pendingSupportCount==="number"&&data.pendingSupportCount!==lastPendingSupport)||(lastSupportUpdate!==-1&&typeof data.latestSupportUpdate==="number"&&data.latestSupportUpdate!==lastSupportUpdate);
+        if(lastPendingSupport!==-1&&typeof data.pendingSupportCount==="number"&&data.pendingSupportCount>lastPendingSupport&&typeof window.showToast==="function")window.showToast("Có yêu cầu hỗ trợ / chat trực tiếp mới!","warning");
+        if(typeof data.pendingSupportCount==="number")lastPendingSupport=data.pendingSupportCount;
+        if(typeof data.latestSupportUpdate==="number")lastSupportUpdate=data.latestSupportUpdate;
+        if(supChanged)fire("support:refresh",{count:data.pendingSupportCount});
+        if(Array.isArray(data.newSupportMessages)){for(var k=0;k<data.newSupportMessages.length;k++){var sm=data.newSupportMessages[k];if(sm&&sm.id&&!seenSupMsgIds.has(sm.id)){seenSupMsgIds.add(sm.id);fire("support:new",sm);}}}
+        if(Array.isArray(data.supportTypingIds)){var sk=data.supportTypingIds.join(",");if(sk!==lastSupportTypingKey){lastSupportTypingKey=sk;fire("support:typing",{supportIds:data.supportTypingIds});}}
         if(Array.isArray(data.newMessages)){for(var i=0;i<data.newMessages.length;i++){var m=data.newMessages[i];if(m&&m.id&&!seenMsgIds.has(m.id)){seenMsgIds.add(m.id);fire("chat:new",m);}}}
         if(Array.isArray(data.recalledMessages)){for(var r=0;r<data.recalledMessages.length;r++){var rm=data.recalledMessages[r];if(rm&&rm.id&&!seenRecalledIds.has(rm.id)){seenRecalledIds.add(rm.id);fire("chat:recalled",rm);}}}
-        if(typeof data.now==="number"){lastPollTs=Math.max(lastPollTs,data.now-3000);lastNotifTs=Math.max(lastNotifTs,data.now-3000);}
+        if(typeof data.now==="number"){lastPollTs=Math.max(lastPollTs,data.now-3000);lastNotifTs=Math.max(lastNotifTs,data.now-3000);lastSupTs=Math.max(lastSupTs,data.now-3000);}
         if(convId){if(Boolean(data.partnerTyping)!==lastTypingState){lastTypingState=Boolean(data.partnerTyping);fire("chat:typing",{conversationId:convId,isTyping:lastTypingState});}if(data.seenInActiveConv)fire("chat:seen",{conversationId:convId});}else if(lastTypingState)lastTypingState=false;
       }catch(e){}finally{inFlight=false;}
     }
     var timer=setInterval(poll,2000);document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")poll();});window.__triggerRealtimePoll=poll;setTimeout(poll,120);
-    return{on:function(ev,fn){if(!handlers[ev])handlers[ev]=[];handlers[ev].push(fn);},emit:function(ev,pl){if(closed||!pl)return;if(ev==="chat:typing"&&pl.conversationId)window.NSDN_TYPING.sendChatTyping(pl.conversationId,Boolean(pl.isTyping));else if(ev==="appeal:typing"){if(pl.appealId)window.NSDN_TYPING.sendAppealAdminTyping(pl.appealId,Boolean(pl.isTyping));else window.NSDN_TYPING.sendAppealUserTyping(Boolean(pl.isTyping));}},disconnect:function(){closed=true;clearInterval(timer);}};
+    return{on:function(ev,fn){if(!handlers[ev])handlers[ev]=[];handlers[ev].push(fn);},emit:function(ev,pl){if(closed||!pl)return;if(ev==="chat:typing"&&pl.conversationId)window.NSDN_TYPING.sendChatTyping(pl.conversationId,Boolean(pl.isTyping));else if(ev==="appeal:typing"){if(pl.appealId)window.NSDN_TYPING.sendAppealAdminTyping(pl.appealId,Boolean(pl.isTyping));else window.NSDN_TYPING.sendAppealUserTyping(Boolean(pl.isTyping));}else if(ev==="support:typing"&&pl.requestId){if(pl.isAdmin)window.NSDN_TYPING.sendSupportAdminTyping(pl.requestId,Boolean(pl.isTyping));else window.NSDN_TYPING.sendSupportUserTyping(pl.requestId,Boolean(pl.isTyping));}},disconnect:function(){closed=true;clearInterval(timer);}};
   };
 })();`;
       return withCors(new Response(js, { status: 200, headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } }));
@@ -4493,7 +4991,7 @@ export default {
       return jsonOk({ ok: true, deleted: true, purged: purgeAccount, email });
     }
 
-    // ==================== 15. ADMIN USERS, VIOLATIONS, LOCK/UNLOCK, DELETE & APPEALS ====================
+    // ==================== 15. ADMIN USERS, VIOLATIONS, LOCK/UNLOCK, DELETE, APPEALS & SUPPORT ====================
     if (url.pathname === "/api/admin/users" && request.method === "GET") {
       const { errorRes } = await requireAdminSession();
       if (errorRes) return errorRes;
@@ -4602,13 +5100,14 @@ export default {
       return jsonOk({ ok: true, deleted: true, userKey: targetKey, id: targetProf.id || "" });
     }
 
+    // ---------- APPEALS ADMIN (HỖ TRỢ CẢ QTV MẸ & QTV CON, KHÓA 1 NGƯỜI, CHUYỂN LÊN QTV MẸ) ----------
     if (url.pathname === "/api/admin/appeals" && request.method === "GET") {
-      const { errorRes } = await requireAdminSession({ motherOnly: true });
+      const { user, errorRes } = await requireAdminSession();
       if (errorRes) return errorRes;
       if (!env.DB) return jsonOk({ ok: true, appeals: [] });
       await ensureSchema(env.DB);
       const nowMs = Date.now();
-      const rows = await safeAll(env.DB, `SELECT * FROM appeals ORDER BY updated_at DESC LIMIT 60`);
+      const rows = await safeAll(env.DB, `SELECT * FROM appeals ORDER BY updated_at DESC LIMIT 80`);
       const appeals = [];
       if (rows.length > 0) {
         const appealIds = rows.map((a) => a.id);
@@ -4624,41 +5123,155 @@ export default {
         }
         for (const a of rows) {
           const lock = await checkAccountLock(env.DB, a.user_key);
+          const claimedKey = String(a.claimed_by_key || "").toLowerCase();
+          const escalated = Number(a.escalated_to_mother || 0) === 1;
+          const isClaimedByMe = Boolean(claimedKey && claimedKey === user.userKey);
+          const lockedByOtherAdmin = Boolean(claimedKey && claimedKey !== user.userKey);
+          const canJoin = a.status === "open" && !lockedByOtherAdmin && (!escalated || user.isMotherAdmin);
+          const targetProf = await resolveProfileByAny(env.DB, a.user_key);
+          const requiresMotherToUnlock = Boolean(targetProf && (Number(targetProf.permanently_banned || 0) === 1 || String(targetProf.locked_by_role || "") === "mother_admin"));
+
           appeals.push({
             id: a.id, userKey: a.user_key, userId: a.user_id, userName: a.user_name, userUsername: a.user_username, userAvatar: a.user_avatar,
-            assignedAdminKey: a.assigned_admin_key, assignedAdminName: a.assigned_admin_name, lockReason: lock.reason || a.lock_reason,
+            assignedAdminKey: claimedKey || String(a.assigned_admin_key || ""),
+            assignedAdminName: a.assigned_admin_name || "Chờ QTV tiếp nhận",
+            claimedByKey: claimedKey,
+            escalatedToMother: escalated,
+            escalatedByName: String(a.escalated_by_name || ""),
+            escalatedNote: String(a.escalated_note || ""),
+            isClaimedByMe,
+            lockedByOtherAdmin,
+            canJoin,
+            requiresMotherToUnlock,
+            lockReason: lock.reason || a.lock_reason,
             isLocked: lock.locked, permanentBan: Boolean(lock.permanentBan), durationText: lock.durationText || "",
             userTyping: Number(a.user_typing_until || 0) > nowMs, status: a.status, updatedAt: toTs(Number(a.updated_at) || a.created_at),
-            messages: msgMap.get(a.id) || []
+            messages: lockedByOtherAdmin ? [] : (msgMap.get(a.id) || [])
           });
         }
       }
       return jsonOk({ ok: true, appeals });
     }
 
+    const adminAppealClaimMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/claim$/);
+    if (adminAppealClaimMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const appealId = decodeURIComponent(adminAppealClaimMatch[1]);
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!existing) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
+      if (existing.status !== "open") return jsonErr("Đơn kháng cự đã đóng.", 400);
+      if (Number(existing.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) {
+        return jsonErr("Hồ sơ kháng cự này đã được chuyển lên Quản trị viên mẹ tiếp nhận.", 403);
+      }
+
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `UPDATE appeals
+         SET claimed_by_key = ?1, assigned_admin_key = ?1, assigned_admin_name = ?2, updated_at = ?3
+         WHERE id = ?4 AND status = 'open'
+           AND (claimed_by_key = '' OR LOWER(claimed_by_key) = ?1)
+           AND (escalated_to_mother = 0 OR ?5 = 1)`,
+        [user.userKey, user.displayName, nowMs, appealId, user.isMotherAdmin ? 1 : 0]
+      );
+
+      const after = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!after || String(after.claimed_by_key || "").toLowerCase() !== user.userKey) {
+        return jsonErr("Đơn kháng cự này đã có Quản trị viên khác tham gia tiếp nhận!", 409);
+      }
+
+      if (String(existing.claimed_by_key || "").toLowerCase() !== user.userKey) {
+        await safeRun(
+          env.DB,
+          `INSERT INTO appeal_messages (id, appeal_id, sender_key, sender_role, sender_name, sender_avatar, content, created_at, created_ts)
+           VALUES (?1, ?2, ?3, 'admin', ?4, ?5, ?6, ?7, ?8)`,
+          [crypto.randomUUID(), appealId, user.userKey, "Hệ thống", "", `${user.displayName} (${user.badge}) đã tham gia hỗ trợ kháng cự.`, new Date(nowMs).toISOString(), nowMs]
+        );
+      }
+      return jsonOk({ ok: true, claimed: true });
+    }
+
+    const adminAppealEscalateMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/escalate$/);
+    if (adminAppealEscalateMatch && request.method === "POST") {
+      const { user, fingerprint, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      if (user.isMotherAdmin) return jsonErr("Bạn đã là Quản trị viên mẹ.", 400);
+      const appealId = decodeURIComponent(adminAppealEscalateMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const note = sanitizeDangerousText(body.note || "");
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!existing) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
+      const claimedKey = String(existing.claimed_by_key || "").toLowerCase();
+      if (claimedKey && claimedKey !== user.userKey) return jsonErr("Chỉ Quản trị viên đang tiếp nhận mới có thể chuyển cấp.", 403);
+
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `UPDATE appeals SET escalated_to_mother = 1, claimed_by_key = '', assigned_admin_key = '', assigned_admin_name = 'Đang chờ Quản trị viên mẹ tiếp nhận', escalated_by_key = ?1, escalated_by_name = ?2, escalated_note = ?3, admin_typing_until = 0, updated_at = ?4 WHERE id = ?5`,
+        [user.userKey, user.displayName, note, nowMs, appealId]
+      );
+      await safeRun(
+        env.DB,
+        `INSERT INTO appeal_messages (id, appeal_id, sender_key, sender_role, sender_name, sender_avatar, content, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'admin', ?4, '', ?5, ?6, ?7)`,
+        [crypto.randomUUID(), appealId, user.userKey, "Hệ thống", `${user.displayName} (QTV Con) đã chuyển hồ sơ kháng cự này lên Quản trị viên mẹ tiếp nhận.${note ? " Ghi chú: " + note : ""}`, new Date(nowMs).toISOString(), nowMs]
+      );
+      for (const mEmail of getMotherAdminEmailsList(env)) {
+        await createNotification({ recipientKey: mEmail, actor: user, type: "info", text: `đã chuyển 1 hồ sơ kháng cự lên QTV Mẹ tiếp nhận`, targetId: "" });
+      }
+      await writeAuditLog(env.DB, { actorKey: user.userKey, actorRole: user.badge, action: "appeal_escalate", targetKey: appealId, details: note, ipHash: fingerprint.ipHash });
+      return jsonOk({ ok: true, escalated: true });
+    }
+
     const adminAppealTypingMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/typing$/);
     if (adminAppealTypingMatch && request.method === "POST") {
-      const { errorRes } = await requireAdminSession({ motherOnly: true });
+      const { user, errorRes } = await requireAdminSession();
       if (errorRes) return errorRes;
       if (!env.DB) return jsonOk({ ok: true });
       const body = await request.json().catch(() => ({}));
+      const appealId = decodeURIComponent(adminAppealTypingMatch[1]);
       await ensureSchema(env.DB);
-      await safeRun(env.DB, `UPDATE appeals SET admin_typing_until = ?1 WHERE id = ?2`, [body.isTyping ? Date.now() + 4000 : 0, decodeURIComponent(adminAppealTypingMatch[1])]);
+      await safeRun(env.DB, `UPDATE appeals SET admin_typing_until = ?1 WHERE id = ?2 AND LOWER(claimed_by_key) = ?3`, [body.isTyping ? Date.now() + 4000 : 0, appealId, user.userKey]);
       return jsonOk({ ok: true });
     }
 
     const adminAppealMsgMatch = url.pathname.match(/^\/api\/admin\/appeals\/([^/]+)\/messages$/);
     if (adminAppealMsgMatch && request.method === "POST") {
-      const { user, errorRes } = await requireAdminSession({ motherOnly: true });
+      const { user, errorRes } = await requireAdminSession();
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
       const appealId = decodeURIComponent(adminAppealMsgMatch[1]), body = await request.json().catch(() => ({})), content = sanitizeDangerousText(body.content || body.text || "");
       if (!content) return jsonErr("Vui lòng nhập nội dung phản hồi.", 400);
       await ensureSchema(env.DB);
-      if (!(await safeFirst(env.DB, `SELECT id FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]))) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
-      const msgId = crypto.randomUUID(), nowMs = Date.now();
+      const existing = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!existing) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
+      if (existing.status !== "open") return jsonErr("Đơn kháng cự đã đóng.", 400);
+      if (Number(existing.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) {
+        return jsonErr("Hồ sơ này đã chuyển lên Quản trị viên mẹ.", 403);
+      }
+
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `UPDATE appeals
+         SET claimed_by_key = ?1, assigned_admin_key = ?1, assigned_admin_name = ?2, admin_typing_until = 0, updated_at = ?3
+         WHERE id = ?4 AND status = 'open'
+           AND (claimed_by_key = '' OR LOWER(claimed_by_key) = ?1)
+           AND (escalated_to_mother = 0 OR ?5 = 1)`,
+        [user.userKey, user.displayName, nowMs, appealId, user.isMotherAdmin ? 1 : 0]
+      );
+      const after = await safeFirst(env.DB, `SELECT claimed_by_key FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
+      if (!after || String(after.claimed_by_key || "").toLowerCase() !== user.userKey) {
+        return jsonErr("Đơn kháng cự này đã có Quản trị viên khác tiếp nhận!", 409);
+      }
+
+      const msgId = crypto.randomUUID();
       await safeRun(env.DB, `INSERT INTO appeal_messages (id, appeal_id, sender_key, sender_role, sender_name, sender_avatar, content, created_at, created_ts) VALUES (?1, ?2, ?3, 'admin', ?4, ?5, ?6, ?7, ?8)`, [msgId, appealId, user.userKey, user.displayName, user.avatar, content, new Date(nowMs).toISOString(), nowMs]);
-      await safeRun(env.DB, `UPDATE appeals SET assigned_admin_key = ?1, assigned_admin_name = ?2, admin_typing_until = 0, updated_at = ?3 WHERE id = ?4`, [user.userKey, user.displayName, nowMs, appealId]);
       return jsonOk({ ok: true, message: { id: msgId, senderRole: "admin", senderName: user.displayName, senderAvatar: user.avatar, content, createdAt: nowMs } }, 201);
     }
 
@@ -4666,20 +5279,268 @@ export default {
     if (adminAppealResolveMatch && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       const unlockUser = Boolean(body.unlock);
-      const { user, fingerprint, errorRes } = await requireAdminSession({ motherOnly: true, stepUp2FA: unlockUser, body });
+      const { user, fingerprint, errorRes } = await requireAdminSession({ stepUp2FA: unlockUser, body });
       if (errorRes) return errorRes;
       if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
       const appealId = decodeURIComponent(adminAppealResolveMatch[1]);
       await ensureSchema(env.DB);
       const appeal = await safeFirst(env.DB, `SELECT * FROM appeals WHERE id = ?1 LIMIT 1`, [appealId]);
       if (!appeal) return jsonErr("Không tìm thấy đơn kháng cự.", 404);
-      if (unlockUser) {
-        const prof = await resolveProfileByAny(env.DB, appeal.user_key);
-        if (prof) await unlockUserAccount(env.DB, prof, { clearViolations: body.clearViolations !== false });
+      const claimedKey = String(appeal.claimed_by_key || "").toLowerCase();
+      if (claimedKey && claimedKey !== user.userKey) return jsonErr("Đơn kháng cự đang được Quản trị viên khác xử lý.", 403);
+      if (Number(appeal.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) return jsonErr("Hồ sơ này đã chuyển lên Quản trị viên mẹ.", 403);
+
+      const prof = await resolveProfileByAny(env.DB, appeal.user_key);
+      if (unlockUser && prof) {
+        if (!user.isMotherAdmin && (Number(prof.permanently_banned || 0) === 1 || String(prof.locked_by_role || "") === "mother_admin")) {
+          return jsonErr("Án phạt vĩnh viễn hoặc do QTV Mẹ ban hành phải chuyển lên Quản trị viên mẹ mở khóa!", 403);
+        }
+        await unlockUserAccount(env.DB, prof, { clearViolations: body.clearViolations !== false });
       }
-      await safeRun(env.DB, `UPDATE appeals SET status = 'resolved', user_typing_until = 0, admin_typing_until = 0, updated_at = ?1 WHERE id = ?2`, [Date.now(), appealId]);
+      await safeRun(env.DB, `UPDATE appeals SET status = 'resolved', claimed_by_key = COALESCE(NULLIF(claimed_by_key,''), ?1), user_typing_until = 0, admin_typing_until = 0, updated_at = ?2 WHERE id = ?3`, [user.userKey, Date.now(), appealId]);
       await writeAuditLog(env.DB, { actorKey: user.userKey, actorRole: user.badge, action: unlockUser ? "appeal_unlock" : "appeal_close", targetKey: appeal.user_key, ipHash: fingerprint.ipHash });
       return jsonOk({ ok: true, unlocked: unlockUser });
+    }
+
+    // ---------- SUPPORT CENTER ADMIN (CHAT TRỰC TIẾP & PHIẾU YÊU CẦU: QTV MẸ & CON, KHÓA 1 NGƯỜI, CHUYỂN LÊN QTV MẸ) ----------
+    if (url.pathname === "/api/admin/support" && request.method === "GET") {
+      const { user, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonOk({ ok: true, requests: [] });
+      await ensureSchema(env.DB);
+      const nowMs = Date.now();
+      const rows = await safeAll(env.DB, `SELECT * FROM support_requests ORDER BY updated_at DESC LIMIT 100`);
+      const requests = [];
+      if (rows.length > 0) {
+        const reqIds = rows.map((r) => r.id);
+        const allMsgs = [];
+        for (let i = 0; i < reqIds.length; i += 60) {
+          const chunk = reqIds.slice(i, i + 60);
+          allMsgs.push(...(await safeAll(env.DB, `SELECT * FROM support_messages WHERE request_id IN (${chunk.map((_, idx) => `?${idx + 1}`).join(", ")}) ORDER BY rowid ASC`, chunk)));
+        }
+        const msgMap = new Map();
+        for (const m of allMsgs) {
+          if (!msgMap.has(m.request_id)) msgMap.set(m.request_id, []);
+          msgMap.get(m.request_id).push({
+            id: m.id, requestId: m.request_id, senderRole: m.sender_role, senderName: m.sender_name, senderAvatar: m.sender_avatar,
+            content: m.content, image: String(m.image_url || "") || null, createdAt: toTs(Number(m.created_ts) || m.created_at)
+          });
+        }
+        const profiles = await loadAllProfiles(env.DB);
+        for (const r of rows) {
+          const uKey = String(r.user_key || "").toLowerCase();
+          const uProf = profiles.byKey.get(uKey);
+          const assignedKey = String(r.assigned_admin_key || "").toLowerCase();
+          const escalated = Number(r.escalated_to_mother || 0) === 1;
+          const isClaimedByMe = Boolean(assignedKey && assignedKey === user.userKey);
+          const lockedByOtherAdmin = Boolean(assignedKey && assignedKey !== user.userKey);
+          const canJoin = r.status !== "closed" && !lockedByOtherAdmin && (!escalated || user.isMotherAdmin);
+          requests.push({
+            id: r.id,
+            type: String(r.type || "live_chat"),
+            userKey: uKey,
+            userId: r.user_id,
+            userName: r.user_name,
+            userUsername: r.user_username,
+            userAvatar: r.user_avatar,
+            userIsOnline: Boolean(uProf && Number(uProf.last_seen_at || 0) >= nowMs - ONLINE_WINDOW_MS),
+            category: String(r.category || "general"),
+            subject: String(r.subject || ""),
+            status: String(r.status || "waiting"),
+            assignedAdminKey: assignedKey,
+            assignedAdminName: String(r.assigned_admin_name || ""),
+            assignedAdminRole: String(r.assigned_admin_role || ""),
+            escalatedToMother: escalated,
+            escalatedByName: String(r.escalated_by_name || ""),
+            escalatedNote: String(r.escalated_note || ""),
+            isClaimedByMe,
+            lockedByOtherAdmin,
+            canJoin,
+            userTyping: Number(r.user_typing_until || 0) > nowMs,
+            createdAt: toTs(Number(r.created_ts) || r.created_at),
+            updatedAt: toTs(Number(r.updated_at) || r.created_at),
+            messages: lockedByOtherAdmin ? [] : (msgMap.get(r.id) || [])
+          });
+        }
+      }
+      return jsonOk({ ok: true, requests });
+    }
+
+    const adminSupClaimMatch = url.pathname.match(/^\/api\/admin\/support\/([^/]+)\/claim$/);
+    if (adminSupClaimMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const reqId = decodeURIComponent(adminSupClaimMatch[1]);
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!existing) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      if (existing.status === "closed") return jsonErr("Yêu cầu hỗ trợ đã đóng.", 400);
+      if (Number(existing.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) {
+        return jsonErr("Yêu cầu này đã được chuyển lên Quản trị viên mẹ tiếp nhận!", 403);
+      }
+
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `UPDATE support_requests
+         SET assigned_admin_key = ?1, assigned_admin_name = ?2, assigned_admin_role = ?3, status = 'active', updated_at = ?4
+         WHERE id = ?5 AND status != 'closed'
+           AND (assigned_admin_key = '' OR LOWER(assigned_admin_key) = ?1)
+           AND (escalated_to_mother = 0 OR ?6 = 1)`,
+        [user.userKey, user.displayName, user.badge, nowMs, reqId, user.isMotherAdmin ? 1 : 0]
+      );
+
+      const after = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!after || String(after.assigned_admin_key || "").toLowerCase() !== user.userKey) {
+        return jsonErr("Yêu cầu hỗ trợ này đã có Quản trị viên khác tham gia tiếp nhận!", 409);
+      }
+
+      if (String(existing.assigned_admin_key || "").toLowerCase() !== user.userKey) {
+        await safeRun(
+          env.DB,
+          `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+           VALUES (?1, ?2, ?3, 'system', 'Hệ thống', '', ?4, '', ?5, ?6)`,
+          [crypto.randomUUID(), reqId, user.userKey, `${user.displayName} (${user.badge}) đã tham gia hỗ trợ.`, new Date(nowMs).toISOString(), nowMs]
+        );
+      }
+      return jsonOk({ ok: true, claimed: true });
+    }
+
+    const adminSupTypingMatch = url.pathname.match(/^\/api\/admin\/support\/([^/]+)\/typing$/);
+    if (adminSupTypingMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonOk({ ok: true });
+      const body = await request.json().catch(() => ({}));
+      const reqId = decodeURIComponent(adminSupTypingMatch[1]);
+      await ensureSchema(env.DB);
+      await safeRun(env.DB, `UPDATE support_requests SET admin_typing_until = ?1 WHERE id = ?2 AND LOWER(assigned_admin_key) = ?3 AND status != 'closed'`, [body.isTyping ? Date.now() + 4000 : 0, reqId, user.userKey]);
+      return jsonOk({ ok: true });
+    }
+
+    const adminSupMsgMatch = url.pathname.match(/^\/api\/admin\/support\/([^/]+)\/messages$/);
+    if (adminSupMsgMatch && request.method === "POST") {
+      const { user, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const reqId = decodeURIComponent(adminSupMsgMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const content = sanitizeDangerousText(body.content || body.text || "");
+      const image = String(body.image || "").trim();
+      if (!content && !image) return jsonErr("Vui lòng nhập nội dung phản hồi.", 400);
+      if (image && !isSafeUploadedMediaUrl(image)) return jsonErr("Đường dẫn hình ảnh không hợp lệ.", 400);
+
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!existing) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      if (existing.status === "closed") return jsonErr("Yêu cầu hỗ trợ đã đóng.", 400);
+      if (Number(existing.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) {
+        return jsonErr("Yêu cầu này đã được chuyển lên Quản trị viên mẹ!", 403);
+      }
+
+      const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+      await safeRun(
+        env.DB,
+        `UPDATE support_requests
+         SET assigned_admin_key = ?1, assigned_admin_name = ?2, assigned_admin_role = ?3, status = 'active', admin_typing_until = 0, updated_at = ?4
+         WHERE id = ?5 AND status != 'closed'
+           AND (assigned_admin_key = '' OR LOWER(assigned_admin_key) = ?1)
+           AND (escalated_to_mother = 0 OR ?6 = 1)`,
+        [user.userKey, user.displayName, user.badge, nowMs, reqId, user.isMotherAdmin ? 1 : 0]
+      );
+      const after = await safeFirst(env.DB, `SELECT assigned_admin_key FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!after || String(after.assigned_admin_key || "").toLowerCase() !== user.userKey) {
+        return jsonErr("Yêu cầu hỗ trợ này đã có Quản trị viên khác tiếp nhận xử lý!", 409);
+      }
+
+      if (image) {
+        const mediaKey = extractMediaKeyFromUrl(image);
+        if (mediaKey) await safeRun(env.DB, `UPDATE media_assets SET is_private = 1 WHERE media_key = ?1`, [mediaKey]);
+      }
+
+      const msgId = crypto.randomUUID();
+      await safeRun(
+        env.DB,
+        `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'admin', ?4, ?5, ?6, ?7, ?8, ?9)`,
+        [msgId, reqId, user.userKey, `${user.displayName} (${user.badge})`, user.avatar, content, image, nowIso, nowMs]
+      );
+
+      if (existing.type === "ticket" && existing.user_key) {
+        await createNotification({
+          recipientKey: existing.user_key,
+          actor: user,
+          type: "info",
+          text: `đã phản hồi phiếu hỗ trợ "${String(existing.subject || "").slice(0, 40)}"`,
+          targetId: ""
+        });
+      }
+
+      return jsonOk({
+        ok: true,
+        message: { id: msgId, requestId: reqId, senderRole: "admin", senderName: `${user.displayName} (${user.badge})`, senderAvatar: user.avatar, content, image: image || null, createdAt: nowMs }
+      }, 201);
+    }
+
+    const adminSupEscalateMatch = url.pathname.match(/^\/api\/admin\/support\/([^/]+)\/escalate$/);
+    if (adminSupEscalateMatch && request.method === "POST") {
+      const { user, fingerprint, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      if (user.isMotherAdmin) return jsonErr("Bạn đã là Quản trị viên mẹ.", 400);
+      const reqId = decodeURIComponent(adminSupEscalateMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const note = sanitizeDangerousText(body.note || "");
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!existing) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      if (existing.status === "closed") return jsonErr("Yêu cầu hỗ trợ đã đóng.", 400);
+      const assignedKey = String(existing.assigned_admin_key || "").toLowerCase();
+      if (assignedKey && assignedKey !== user.userKey) return jsonErr("Chỉ Quản trị viên đang tiếp nhận mới có thể chuyển lên QTV Mẹ.", 403);
+
+      const nowMs = Date.now();
+      await safeRun(
+        env.DB,
+        `UPDATE support_requests SET escalated_to_mother = 1, status = 'escalated', assigned_admin_key = '', assigned_admin_name = 'Đang chờ Quản trị viên mẹ tiếp nhận', assigned_admin_role = '', escalated_by_key = ?1, escalated_by_name = ?2, escalated_note = ?3, admin_typing_until = 0, updated_at = ?4 WHERE id = ?5`,
+        [user.userKey, user.displayName, note, nowMs, reqId]
+      );
+      await safeRun(
+        env.DB,
+        `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'system', 'Hệ thống', '', ?4, '', ?5, ?6)`,
+        [crypto.randomUUID(), reqId, user.userKey, `${user.displayName} (QTV Con) đã chuyển yêu cầu này lên Quản trị viên mẹ tiếp nhận hỗ trợ.${note ? " Ghi chú: " + note : ""}`, new Date(nowMs).toISOString(), nowMs]
+      );
+      for (const mEmail of getMotherAdminEmailsList(env)) {
+        await createNotification({ recipientKey: mEmail, actor: user, type: "info", text: `đã chuyển yêu cầu hỗ trợ "${String(existing.subject || "").slice(0, 40)}" lên QTV Mẹ`, targetId: "" });
+      }
+      await writeAuditLog(env.DB, { actorKey: user.userKey, actorRole: user.badge, action: "support_escalate", targetKey: reqId, details: note, ipHash: fingerprint.ipHash });
+      return jsonOk({ ok: true, escalated: true });
+    }
+
+    const adminSupCloseMatch = url.pathname.match(/^\/api\/admin\/support\/([^/]+)\/close$/);
+    if (adminSupCloseMatch && request.method === "POST") {
+      const { user, fingerprint, errorRes } = await requireAdminSession();
+      if (errorRes) return errorRes;
+      if (!env.DB) return jsonErr("Chưa gắn database D1.", 500);
+      const reqId = decodeURIComponent(adminSupCloseMatch[1]);
+      await ensureSchema(env.DB);
+      const existing = await safeFirst(env.DB, `SELECT * FROM support_requests WHERE id = ?1 LIMIT 1`, [reqId]);
+      if (!existing) return jsonErr("Không tìm thấy yêu cầu hỗ trợ.", 404);
+      const assignedKey = String(existing.assigned_admin_key || "").toLowerCase();
+      if (assignedKey && assignedKey !== user.userKey) return jsonErr("Yêu cầu này đang được Quản trị viên khác xử lý.", 403);
+      if (Number(existing.escalated_to_mother || 0) === 1 && !user.isMotherAdmin) return jsonErr("Yêu cầu đã chuyển lên QTV Mẹ.", 403);
+
+      const nowMs = Date.now();
+      await safeRun(env.DB, `UPDATE support_requests SET status = 'closed', assigned_admin_key = COALESCE(NULLIF(assigned_admin_key,''), ?1), assigned_admin_name = COALESCE(NULLIF(assigned_admin_name,''), ?2), user_typing_until = 0, admin_typing_until = 0, updated_at = ?3 WHERE id = ?4`, [user.userKey, user.displayName, nowMs, reqId]);
+      await safeRun(
+        env.DB,
+        `INSERT INTO support_messages (id, request_id, sender_key, sender_role, sender_name, sender_avatar, content, image_url, created_at, created_ts)
+         VALUES (?1, ?2, ?3, 'system', 'Hệ thống', '', ?4, '', ?5, ?6)`,
+        [crypto.randomUUID(), reqId, user.userKey, `${user.displayName} (${user.badge}) đã đóng yêu cầu hỗ trợ.`, new Date(nowMs).toISOString(), nowMs]
+      );
+      await writeAuditLog(env.DB, { actorKey: user.userKey, actorRole: user.badge, action: "support_close", targetKey: reqId, ipHash: fingerprint.ipHash });
+      return jsonOk({ ok: true, closed: true });
     }
 
     // ==================== 16. REPORTS, PENDING IMAGE POSTS & ADMIN ACTIONS ====================
@@ -4711,7 +5572,7 @@ export default {
     if (url.pathname === "/api/admin/reports" && request.method === "GET") {
       const { errorRes } = await requireAdminSession();
       if (errorRes) return errorRes;
-      if (!env.DB) return jsonOk({ ok: true, reports: [], stats: { pendingCount: 0, pendingPostsCount: 0, hiddenPostsCount: 0, bannedUsersCount: 0 } });
+      if (!env.DB) return jsonOk({ ok: true, reports: [], stats: { pendingCount: 0, pendingPostsCount: 0, hiddenPostsCount: 0, bannedUsersCount: 0, pendingSupportCount: 0 } });
       await ensureSchema(env.DB);
       const profiles = await loadAllProfiles(env.DB);
       const rows = await safeAll(env.DB, `SELECT * FROM reports ORDER BY rowid DESC LIMIT 100`);
@@ -4742,9 +5603,10 @@ export default {
 
       const pendingPostsCount = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status = 'pending'`))?.total || 0);
       const hiddenPostsCount = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM posts WHERE status != 'approved'`))?.total || 0);
+      const pendingSupportCount = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM support_requests WHERE status IN ('waiting', 'active', 'escalated')`))?.total || 0);
       const nowIso = new Date().toISOString();
       const bannedUsersCount = Number((await safeFirst(env.DB, `SELECT COUNT(*) AS total FROM user_profiles WHERE permanently_banned = 1 OR (suspended_until != '' AND suspended_until > ?1) OR (interaction_locked_until != '' AND interaction_locked_until > ?1)`, [nowIso]))?.total || 0);
-      return jsonOk({ ok: true, reports, stats: { pendingCount: reports.filter((r) => r.status === "pending").length, pendingPostsCount, hiddenPostsCount, bannedUsersCount } });
+      return jsonOk({ ok: true, reports, stats: { pendingCount: reports.filter((r) => r.status === "pending").length, pendingPostsCount, hiddenPostsCount, bannedUsersCount, pendingSupportCount } });
     }
 
     if (url.pathname === "/api/admin/pending-posts" && request.method === "GET") {
@@ -4985,4 +5847,4 @@ self.addEventListener("fetch",(e)=>{
 
     return jsonErr("Không tìm thấy đường dẫn.", 404);
   }
-};
+  };
