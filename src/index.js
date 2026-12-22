@@ -3472,7 +3472,7 @@ export default {
           if (!ALLOWED_IMAGE_MIMES.has(cType)) return withCors(new Response("Định dạng tệp bị chặn.", { status: 403 }));
           const outRes = new Response(b2Res.body, {
             status: 200,
-            headers: { "Content-Type": cType, "Cache-Control": cacheHeader, "X-Content-Type-Options": "nosniff", "Content-Security-Policy", "default-src 'none'; sandbox" }
+            headers: { "Content-Type": cType, "Cache-Control": cacheHeader, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" }
           });
           if (!isPrivateMedia && typeof caches !== "undefined" && caches.default) {
             const cacheTask = caches.default.put(request, outRes.clone()).catch(() => {});
