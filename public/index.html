@@ -34,6 +34,7 @@
     <style>
         body { background-color: #F4F7F6; color: #0F172A; }
         .auth-mesh-bg { background-color: #061D18; background-image: radial-gradient(at 15% 18%, rgba(16,185,129,0.34) 0px, transparent 50%), radial-gradient(at 86% 18%, rgba(249,115,22,0.25) 0px, transparent 48%), radial-gradient(at 78% 85%, rgba(14,165,233,0.22) 0px, transparent 50%), radial-gradient(at 12% 85%, rgba(5,150,105,0.28) 0px, transparent 50%); }
+        .lockdown-mesh-bg { background-color: #0B1120; background-image: radial-gradient(at 20% 20%, rgba(225,29,72,0.28) 0px, transparent 52%), radial-gradient(at 80% 15%, rgba(99,102,241,0.26) 0px, transparent 48%), radial-gradient(at 50% 85%, rgba(16,185,129,0.18) 0px, transparent 55%); }
         .glass-card { background: rgba(255,255,255,0.94); backdrop-filter: blur(18px); }
         ::-webkit-scrollbar { width: 6px; height: 6px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; } ::-webkit-scrollbar-thumb:hover { background: #10B981; }
         .typing-dot { animation: typingBounce 1.2s infinite ease-in-out both; } .typing-dot:nth-child(1) { animation-delay: -0.32s; } .typing-dot:nth-child(2) { animation-delay: -0.16s; }
@@ -46,6 +47,52 @@
     <div id="boot-loader" class="min-h-screen auth-mesh-bg text-white flex flex-col items-center justify-center gap-3 p-4 text-center">
         <div class="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center"><i class="fa-solid fa-circle-notch fa-spin text-2xl text-emerald-400"></i></div>
         <p class="text-sm text-slate-200 font-medium">Đang kiểm tra phiên bảo mật với máy chủ...</p>
+    </div>
+
+    <!-- MÀN HÌNH KHÓA CỨNG TOÀN BỘ HỆ THỐNG -->
+    <div id="system-lockdown-screen" class="hidden min-h-screen lockdown-mesh-bg text-white flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+        <div class="absolute -top-24 -left-24 w-96 h-96 bg-rose-500/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute -bottom-24 -right-24 w-96 h-96 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="relative z-10 max-w-xl w-full bg-white text-slate-900 rounded-[2.2rem] p-7 sm:p-10 shadow-2xl border border-rose-200/80 space-y-6 animate-pop">
+            <div class="flex items-start gap-4">
+                <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-rose-600 to-indigo-600 text-white flex items-center justify-center text-3xl shadow-lg shadow-rose-500/25 shrink-0 animate-float">
+                    <i class="fa-solid fa-shield-halved"></i>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider mb-2">
+                        <i class="fa-solid fa-lock"></i> Hệ thống tạm khóa toàn bộ
+                    </span>
+                    <h1 class="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">Cổng truy cập đang tạm đóng</h1>
+                    <p id="sys-ld-by" class="text-xs text-slate-500 mt-1"></p>
+                </div>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-rose-50 border border-rose-200 space-y-2">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-rose-700">Thông báo từ Quản trị viên mẹ</div>
+                <p id="sys-ld-message" class="text-sm sm:text-base font-semibold text-rose-950 whitespace-pre-line leading-relaxed"></p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div class="text-slate-400 font-bold text-[11px] uppercase mb-1"><i class="fa-regular fa-clock mr-1"></i>Giờ bắt đầu chặn</div>
+                    <div id="sys-ld-start" class="font-extrabold text-slate-800"></div>
+                </div>
+                <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200">
+                    <div class="text-indigo-600 font-bold text-[11px] uppercase mb-1"><i class="fa-solid fa-unlock-keyhole mr-1"></i>Giờ mở lại dự kiến</div>
+                    <div id="sys-ld-end" class="font-extrabold text-indigo-950"></div>
+                    <div id="sys-ld-countdown" class="text-[11px] font-bold text-indigo-600 mt-1"></div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <button type="button" onclick="bootstrapApp()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold flex items-center gap-2">
+                    <i class="fa-solid fa-rotate"></i><span>Kiểm tra lại</span>
+                </button>
+                <a href="/auth/google" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow flex items-center gap-2">
+                    <i class="fa-solid fa-user-shield"></i><span>Đăng nhập Quản trị viên mẹ</span>
+                </a>
+            </div>
+        </div>
     </div>
 
     <!-- CỔNG ĐĂNG NHẬP -->
@@ -218,6 +265,13 @@
             </aside>
 
             <main class="lg:col-span-6 py-4 lg:py-5 pb-24 lg:pb-10 min-w-0 px-2 sm:px-0">
+                <div id="mother-lockdown-active-banner" class="hidden mb-4 p-4 rounded-3xl bg-rose-600 text-white shadow-md items-center justify-between gap-3 flex-wrap">
+                    <div class="flex items-center gap-3 text-xs sm:text-sm">
+                        <div class="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shrink-0"><i class="fa-solid fa-shield-halved text-lg"></i></div>
+                        <div><div class="font-extrabold">CHẾ ĐỘ KHÓA CỨNG TOÀN HỆ THỐNG ĐANG BẬT</div><p id="mother-lockdown-banner-text" class="text-rose-100 text-xs"></p></div>
+                    </div>
+                    <button onclick="adminTab='security'; navigateTo('/admin')" class="px-3.5 py-2 rounded-xl bg-white text-rose-700 font-bold text-xs shadow shrink-0">Quản lý Khóa hệ thống</button>
+                </div>
                 <div id="interaction-lock-banner" class="hidden mb-4 p-4 rounded-3xl bg-amber-50 border border-amber-300 text-amber-950 shadow-sm items-start gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0"><i class="fa-solid fa-comment-slash"></i></div>
                     <div class="text-xs sm:text-sm space-y-0.5"><div class="font-extrabold text-amber-900">Tài khoản đang bị KHÓA TƯƠNG TÁC (Chế độ chỉ đọc)</div><p id="interaction-lock-text" class="leading-relaxed"></p></div>
@@ -382,6 +436,20 @@
         </div>
     </div>
 
+    <!-- MODAL BẰNG CHỨNG KHÓA TÀI KHOẢN (CHỈ QTV MẸ) -->
+    <div id="evidences-modal" class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-indigo-200 max-h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100 shrink-0">
+                <div>
+                    <h3 id="evidences-modal-title" class="font-display font-bold text-lg text-slate-900">Hồ sơ Bằng chứng Khóa Tài Khoản</h3>
+                    <p id="evidences-modal-sub" class="text-xs text-slate-500 mt-0.5"></p>
+                </div>
+                <button onclick="closeEvidencesModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="evidences-modal-list" class="flex-1 overflow-y-auto space-y-3.5 pr-1"></div>
+        </div>
+    </div>
+
     <div id="violations-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
         <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
             <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100"><h3 id="violations-modal-title" class="font-display font-bold text-lg text-slate-900">Lịch sử vi phạm</h3><button onclick="closeViolationsModal()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-xmark"></i></button></div>
@@ -432,12 +500,57 @@
         let activeConversationId = null, conversationsCache = [], acceptedContactsCache = [];
         let activeProfileUsername = null, profileSubTab = 'posts', activeCommentsPostId = null, replyToCommentId = null, reportingPostId = null;
         let typingTimeout = null, appealPollTimer = null, lastAppealSignature = '', activeAppealTypingIds = new Set();
-        let activeSupportId = '', mySupportRequestsCache = [], adminSupportCache = [], activeSupportTypingIds = new Set(), helpTab = 'home', supportImageDraft = '', adminSupportFilter = 'all';
+        let activeSupportId = '', mySupportRequestsCache = [], adminSupportCache = [], activeSupportTypingIds = new Set(), helpTab = 'home', supportImageDraft = '', adminSupportFilter = 'all', focusedAdminSupportId = '';
         let submittingPost = false, submittingOnboarding = false;
         let adminTab = 'reports', adminUserSearchQ = '', adminUserStatusFilter = 'locked', lockModalCtx = null;
         let composerImages = [], composerShowPoll = false, composerPollOptions = ['', ''], postCache = {};
         let lightboxList = [], lightboxIdx = 0, pending2FAResolver = null;
         let unreadNotifCountCache = 0, unreadMsgCountCache = 0;
+        let systemLockdownTimer = null, systemLockdownInfo = null;
+
+        // ==================== UNIVERSAL BUTTON CLICK-SPAM DETECTOR (>15 -> 5m, >50 -> 1d) ====================
+        (function initGlobalClickSpamGuard() {
+            let clicks15s = [];
+            let clicks60s = [];
+            let spam5mCooldownUntil = 0;
+            let spam1dCooldownUntil = 0;
+
+            document.addEventListener('click', (e) => {
+                if (!currentUser || currentUser.isMotherAdmin) return;
+                const target = e.target?.closest('button, [role="button"], input[type="submit"], a[href]');
+                if (!target || target.disabled) return;
+                const now = Date.now();
+                clicks15s = clicks15s.filter(t => now - t <= 15000);
+                clicks60s = clicks60s.filter(t => now - t <= 60000);
+                clicks15s.push(now);
+                clicks60s.push(now);
+
+                const label = (target.getAttribute('aria-label') || target.title || target.innerText || 'Nút thao tác').trim().slice(0, 80);
+
+                if (clicks60s.length > 50 && now > spam1dCooldownUntil) {
+                    spam1dCooldownUntil = now + 15000;
+                    const total = clicks60s.length;
+                    clicks15s = []; clicks60s = [];
+                    apiFetch('/api/security/click-spam', {
+                        method: 'POST',
+                        body: JSON.stringify({ level: '1d', clickCount: total, targetLabel: label })
+                    }).catch(() => {});
+                    return;
+                }
+
+                if (clicks15s.length > 15 && now > spam5mCooldownUntil) {
+                    spam5mCooldownUntil = now + 15000;
+                    const total = clicks15s.length;
+                    clicks15s = [];
+                    apiFetch('/api/security/click-spam', {
+                        method: 'POST',
+                        body: JSON.stringify({ level: '5m', clickCount: total, targetLabel: label })
+                    }).catch((err) => {
+                        if (err?.message && err.message !== 'Unauthorized') showToast(err.message, 'warning');
+                    });
+                }
+            }, true);
+        })();
 
         function safeMediaUrl(raw) {
             const u = String(raw || '').trim();
@@ -462,6 +575,18 @@
                 banner.classList.remove('hidden'); banner.classList.add('flex');
             } else {
                 banner.classList.add('hidden'); banner.classList.remove('flex');
+            }
+        }
+        function syncMotherLockdownBanner(ld) {
+            const b = document.getElementById('mother-lockdown-active-banner'), txt = document.getElementById('mother-lockdown-banner-text');
+            if (!b || !txt) return;
+            if (currentUser?.isMotherAdmin && ld && ld.isLocked) {
+                const startTxt = ld.startAt ? new Date(ld.startAt).toLocaleString('vi-VN') : 'Ngay lập tức';
+                const endTxt = ld.unlockAt ? new Date(ld.unlockAt).toLocaleString('vi-VN') : 'Mở thủ công';
+                txt.textContent = `${ld.scheduled ? '[Đã lên lịch]' : '[Đang chặn toàn bộ người dùng]'} Từ ${startTxt} → ${endTxt}.`;
+                b.classList.remove('hidden'); b.classList.add('flex');
+            } else {
+                b.classList.add('hidden'); b.classList.remove('flex');
             }
         }
 
@@ -538,6 +663,10 @@
             let res = await fetch(url, opts);
             let data = await res.json().catch(() => ({}));
 
+            if (res.status === 503 && data.systemLocked && data.systemLockdown) {
+                showSystemLockdownScreen(data.systemLockdown);
+                throw new Error(data.error || 'Hệ thống đang tạm khóa toàn bộ.');
+            }
             if (res.status === 403 && data.require2FA) {
                 if (data.error && !String(data.error).startsWith('Yêu cầu nhập mã')) showToast(data.error, 'error');
                 const code = await request2FACodeModal();
@@ -546,7 +675,7 @@
                 res = await fetch(url, opts);
                 data = await res.json().catch(() => ({}));
             }
-            if (res.status === 403 && ((data.lock && data.lock.locked) || (data.punishment && data.punishment.lockMode === 'login'))) {
+            if ((res.status === 403 || res.status === 429) && ((data.lock && data.lock.locked) || (data.punishment && data.punishment.lockMode === 'login'))) {
                 bootstrapApp();
                 throw new Error(data.error || data.lock?.message || data.punishment?.message);
             }
@@ -640,10 +769,18 @@
                 document.getElementById('boot-loader').classList.add('hidden');
                 if (data.csrfToken) window.__nsdnCsrfToken = data.csrfToken;
 
+                if (data.systemLocked && data.systemLockdown) {
+                    showSystemLockdownScreen(data.systemLockdown);
+                    if (authErr === 'system_locked') showToast('Hệ thống đang tạm khóa. Chỉ Quản trị viên mẹ được phép vào.', 'error');
+                    return;
+                }
+                stopSystemLockdownScreen();
+
                 if (res.ok && data.authenticated) {
                     stopAppealPoll();
                     document.getElementById('lock-screen').classList.add('hidden');
                     currentUser = data.user;
+                    systemLockdownInfo = data.systemLockdown || null;
                     enterAppShell();
                     if (wasRestored) showToast('Chào mừng quay lại! Tài khoản của bạn đã được khôi phục nguyên vẹn.', 'success');
                     return;
@@ -663,12 +800,53 @@
             }
         }
 
+        function showSystemLockdownScreen(ld) {
+            if (socket && typeof socket.disconnect === 'function') { try { socket.disconnect(); } catch {} socket = null; }
+            stopAppealPoll();
+            currentUser = null;
+            document.getElementById('app-shell').classList.add('hidden');
+            document.getElementById('auth-gate-screen').classList.add('hidden');
+            document.getElementById('onboarding-modal').classList.add('hidden');
+            document.getElementById('lock-screen').classList.add('hidden');
+            document.getElementById('system-lockdown-screen').classList.remove('hidden');
+
+            document.getElementById('sys-ld-by').textContent = ld.lockedByName ? `Thực hiện bởi: ${ld.lockedByName}` : 'Khóa bảo mật bởi Quản trị viên mẹ';
+            document.getElementById('sys-ld-message').textContent = ld.message || 'Hệ thống đang tạm khóa toàn bộ để bảo trì.';
+            document.getElementById('sys-ld-start').textContent = ld.startAt ? new Date(ld.startAt).toLocaleString('vi-VN') : 'Ngay lập tức';
+            document.getElementById('sys-ld-end').textContent = ld.unlockAt ? new Date(ld.unlockAt).toLocaleString('vi-VN') : 'Chờ Quản trị viên mẹ mở lại';
+
+            if (systemLockdownTimer) { clearInterval(systemLockdownTimer); systemLockdownTimer = null; }
+            const cdEl = document.getElementById('sys-ld-countdown');
+            if (ld.unlockAt && Number(ld.unlockAt) > 0) {
+                const tick = () => {
+                    const diff = Number(ld.unlockAt) - Date.now();
+                    if (diff <= 0) {
+                        cdEl.textContent = 'Đã đến giờ mở! Đang kết nối lại...';
+                        clearInterval(systemLockdownTimer); systemLockdownTimer = null;
+                        bootstrapApp();
+                        return;
+                    }
+                    const h = Math.floor(diff / 3600000), m = Math.floor((diff % 3600000) / 60000), s = Math.floor((diff % 60000) / 1000);
+                    cdEl.textContent = `Còn lại: ${h > 0 ? h + ' giờ ' : ''}${String(m).padStart(2, '0')} phút ${String(s).padStart(2, '0')} giây`;
+                };
+                tick();
+                systemLockdownTimer = setInterval(tick, 1000);
+            } else {
+                cdEl.textContent = 'Không giới hạn tự động';
+            }
+        }
+        function stopSystemLockdownScreen() {
+            if (systemLockdownTimer) { clearInterval(systemLockdownTimer); systemLockdownTimer = null; }
+            document.getElementById('system-lockdown-screen').classList.add('hidden');
+        }
+
         function showAuthError(code) {
             const banner = document.getElementById('auth-error-banner');
             const map = {
                 missing_config: 'Máy chủ chưa điền cấu hình OAuth / SESSION_SECRET.',
                 banned: 'Tài khoản này đã bị khóa do vi phạm tiêu chuẩn cộng đồng.',
                 device_blocked: 'Thiết bị này đã bị chặn vĩnh viễn do vi phạm đặc biệt nghiêm trọng.',
+                system_locked: 'Hệ thống đang tạm khóa toàn bộ. Chỉ Quản trị viên mẹ có thể đăng nhập.',
                 rate_limited: 'Bạn thao tác đăng nhập quá nhanh. Vui lòng chờ 1 phút rồi thử lại.',
                 cancelled: 'Bạn đã hủy quá trình đăng nhập Google.',
                 oauth_failed: 'Xác thực Google thất bại. Vui lòng thử lại.'
@@ -683,6 +861,7 @@
             document.getElementById('app-shell').classList.add('hidden');
             document.getElementById('auth-gate-screen').classList.add('hidden');
             document.getElementById('onboarding-modal').classList.add('hidden');
+            document.getElementById('system-lockdown-screen').classList.add('hidden');
             document.getElementById('lock-screen').classList.remove('hidden');
 
             const isPerm = Boolean(lockInfo.permanentBan);
@@ -754,6 +933,7 @@
 
         function enforceAuthGate(noticeMsg = '') {
             stopAppealPoll();
+            stopSystemLockdownScreen();
             if (socket && typeof socket.disconnect === 'function') { try { socket.disconnect(); } catch {} socket = null; }
             document.getElementById('lock-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.add('hidden');
@@ -857,6 +1037,7 @@
         function enterAppShell() {
             document.getElementById('auth-gate-screen').classList.add('hidden');
             document.getElementById('lock-screen').classList.add('hidden');
+            stopSystemLockdownScreen();
             document.getElementById('app-shell').classList.remove('hidden');
             document.getElementById('sidebar-user-avatar').src = safeMediaUrl(currentUser.avatar);
             document.getElementById('sidebar-user-name').textContent = currentUser.displayName || currentUser.username;
@@ -864,10 +1045,10 @@
             const isAdmin = currentUser.role === 'admin';
             document.getElementById('nav-admin-btn').classList.toggle('hidden', !isAdmin);
             document.getElementById('mobile-admin-btn')?.classList.toggle('hidden', !isAdmin);
-            // Không ẩn Tin nhắn với <16 tuổi vì vẫn chat được với Quản trị viên mẹ
             document.querySelector('[data-route="/messages"]')?.classList.remove('hidden');
             document.querySelector('[data-mroute="/messages"]')?.classList.remove('hidden');
             syncInteractionLockBanner(currentUser.interactionLock);
+            syncMotherLockdownBanner(systemLockdownInfo);
             connectRealtimeSocket(); refreshBadges(); renderRightSidebar();
             const hashRoute = window.location.hash.replace('#', '');
             navigateTo(hashRoute && hashRoute.startsWith('/') ? hashRoute : '/feed', false);
@@ -910,19 +1091,19 @@
             });
             socket.on('pending:refresh', () => { if (currentRoute === '/admin' && adminTab === 'pending_posts') renderAdminView(true); });
 
-            // REALTIME HỖ TRỢ (CẢ 2 PHÍA USER & QTV KHÔNG CẦN LOAD LẠI TRANG)
+            // REALTIME HỖ TRỢ (LIVE_CHAT REALTIME + REFRESH PHIẾU THƯ)
             socket.on('support:new', (sm) => {
                 if (!sm || !currentUser) return;
                 if (currentRoute === '/help') {
                     const req = mySupportRequestsCache.find(r => r.id === sm.requestId);
-                    if (req) {
+                    if (req && req.type === 'live_chat') {
                         if (!req.messages.some(m => m.id === sm.id)) req.messages.push(sm);
                         if (activeSupportId === sm.requestId) appendOrRefreshSupportUserChat(req);
                         else refreshHelpViewPreserve();
                     } else refreshHelpViewPreserve();
                 } else if (currentRoute === '/admin' && adminTab === 'support') {
                     const req = adminSupportCache.find(r => r.id === sm.requestId);
-                    if (req && !req.lockedByOtherAdmin) {
+                    if (req && req.type === 'live_chat' && !req.lockedByOtherAdmin) {
                         if (!req.messages.some(m => m.id === sm.id)) req.messages.push(sm);
                         appendOrRefreshAdminSupportChat(req);
                     } else renderAdminView(true);
@@ -946,7 +1127,7 @@
                 });
             });
 
-            // REALTIME NHẮN TIN DM (KHÔNG KHÓA QTV MẸ VỚI <16 TUỔI)
+            // REALTIME NHẮN TIN DM
             socket.on('chat:new', (msg) => {
                 if (!msg || !currentUser) return;
                 if (msg.senderId && msg.senderId !== currentUser.id) onlineUserIds.add(msg.senderId);
@@ -1464,24 +1645,51 @@
             notificationsCache = Array.isArray(res.notifications) ? res.notifications : [];
             updateNotifBadgeUI(res.unreadCount || 0);
             let list = notificationsCache;
-            if (notifTab === 'interaction') list = list.filter(n => ['like', 'comment', 'repost', 'mention', 'info'].includes(n.type));
+            if (notifTab === 'interaction') list = list.filter(n => ['like', 'comment', 'repost', 'mention', 'info', 'support_chat', 'support_ticket', 'support_chat_admin', 'support_ticket_admin'].includes(n.type));
             if (notifTab === 'connection') list = list.filter(n => ['follow', 'follow_request', 'follow_accepted'].includes(n.type));
-            const iconMap = { like: '<i class="fa-solid fa-heart text-rose-500"></i>', comment: '<i class="fa-solid fa-comment-dots text-brand-600"></i>', repost: '<i class="fa-solid fa-retweet text-emerald-600"></i>', mention: '<i class="fa-solid fa-at text-sunset-500"></i>', follow: '<i class="fa-solid fa-user-plus text-sky-600"></i>', follow_request: '<i class="fa-solid fa-user-clock text-amber-500"></i>', follow_accepted: '<i class="fa-solid fa-user-check text-emerald-600"></i>', info: '<i class="fa-solid fa-shield-check text-brand-600"></i>' };
-            container.innerHTML = `<div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-4"><div class="flex items-center justify-between"><h2 class="font-display font-bold text-xl text-slate-900">Trung tâm Thông báo</h2><button onclick="markAllNotificationsRead()" class="text-xs font-bold text-brand-600 hover:underline"><i class="fa-solid fa-check-double mr-1"></i>Đọc hết</button></div><div class="flex gap-2"><button onclick="notifTab='all'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Tất cả</button><button onclick="notifTab='interaction'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'interaction' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Tương tác</button><button onclick="notifTab='connection'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'connection' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Kết nối</button></div></div><div class="bg-white rounded-3xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-sm">${list.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">Chưa có thông báo nào.</div>` : ''}${list.map(n => { const firstActor = safeAuthor((n.actors && n.actors[0]) || {}), isPendingReq = n.type === 'follow_request' && n.followStatus === 'pending'; return `<div data-nid="${escapeHtml(n.id)}" onclick="handleNotificationClick(this.dataset.nid)" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left cursor-pointer ${n.isRead ? '' : 'bg-brand-50/40'}"><div class="relative shrink-0"><img src="${escapeHtml(firstActor.avatar)}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div><div class="flex-1 min-w-0"><p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')}</p><span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)} • ${formatMsgDateTime(n.createdAt)}</span>${isPendingReq ? `<div class="flex items-center gap-2 mt-2.5"><button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); acceptFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">Chấp nhận</button><button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); rejectFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold">Từ chối</button></div>` : ''}</div>${!n.isRead ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0 mt-2"></span>` : ''}</div>`; }).join('')}</div>`;
+            const iconMap = {
+                like: '<i class="fa-solid fa-heart text-rose-500"></i>',
+                comment: '<i class="fa-solid fa-comment-dots text-brand-600"></i>',
+                repost: '<i class="fa-solid fa-retweet text-emerald-600"></i>',
+                mention: '<i class="fa-solid fa-at text-sunset-500"></i>',
+                follow: '<i class="fa-solid fa-user-plus text-sky-600"></i>',
+                follow_request: '<i class="fa-solid fa-user-clock text-amber-500"></i>',
+                follow_accepted: '<i class="fa-solid fa-user-check text-emerald-600"></i>',
+                support_chat: '<i class="fa-solid fa-headset text-emerald-600"></i>',
+                support_ticket: '<i class="fa-solid fa-envelope-open-text text-sky-600"></i>',
+                support_chat_admin: '<i class="fa-solid fa-headset text-indigo-600"></i>',
+                support_ticket_admin: '<i class="fa-solid fa-ticket text-indigo-600"></i>',
+                info: '<i class="fa-solid fa-shield-check text-brand-600"></i>'
+            };
+            container.innerHTML = `<div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-4"><div class="flex items-center justify-between"><h2 class="font-display font-bold text-xl text-slate-900">Trung tâm Thông báo</h2><button onclick="markAllNotificationsRead()" class="text-xs font-bold text-brand-600 hover:underline"><i class="fa-solid fa-check-double mr-1"></i>Đọc hết</button></div><div class="flex gap-2"><button onclick="notifTab='all'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Tất cả</button><button onclick="notifTab='interaction'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'interaction' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Tương tác &amp; Hỗ trợ</button><button onclick="notifTab='connection'; renderNotificationsView()" class="px-4 py-2 rounded-xl text-xs font-bold ${notifTab === 'connection' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">Kết nối</button></div></div><div class="bg-white rounded-3xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-sm">${list.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">Chưa có thông báo nào.</div>` : ''}${list.map(n => { const firstActor = safeAuthor((n.actors && n.actors[0]) || {}), isPendingReq = n.type === 'follow_request' && n.followStatus === 'pending'; return `<div data-nid="${escapeHtml(n.id)}" onclick="handleNotificationClick(this.dataset.nid)" class="w-full p-4 hover:bg-slate-50 flex items-start gap-3.5 text-left cursor-pointer ${n.isRead ? '' : 'bg-brand-50/40'}"><div class="relative shrink-0"><img src="${escapeHtml(firstActor.avatar)}" class="w-11 h-11 rounded-full border border-slate-200 object-cover"><span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow flex items-center justify-center text-xs">${iconMap[n.type] || '<i class="fa-solid fa-bell text-brand-600"></i>'}</span></div><div class="flex-1 min-w-0"><p class="text-sm text-slate-800">${formatGroupedActors(n.actors)} ${escapeHtml(n.text || '')}</p><span class="text-xs text-slate-400 mt-1 block">${timeAgo(n.createdAt)} • ${formatMsgDateTime(n.createdAt)}${n.supportRequestId ? ' • <strong class="text-brand-600">Bấm để mở phiên hỗ trợ</strong>' : ''}</span>${isPendingReq ? `<div class="flex items-center gap-2 mt-2.5"><button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); acceptFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">Chấp nhận</button><button type="button" data-uid="${escapeHtml(firstActor.id)}" onclick="event.stopPropagation(); rejectFollowRequest(this.dataset.uid)" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold">Từ chối</button></div>` : ''}</div>${!n.isRead ? `<span class="w-2.5 h-2.5 rounded-full bg-brand-600 shrink-0 mt-2"></span>` : ''}</div>`; }).join('')}</div>`;
         }
         async function handleNotificationClick(nid) {
             const n = notificationsCache.find(x => x.id === nid); if (!n) return;
             await apiFetch(`/api/notifications/${encodeURIComponent(n.id)}/read`, { method: 'POST', body: JSON.stringify({ ids: n.notificationIds }) });
             refreshBadges(); const firstActor = safeAuthor((n.actors && n.actors[0]) || {});
+            if ((n.type === 'support_chat_admin' || n.type === 'support_ticket_admin') && currentUser.role === 'admin' && n.supportRequestId) {
+                adminTab = 'support';
+                adminSupportFilter = 'all';
+                focusedAdminSupportId = n.supportRequestId;
+                navigateTo('/admin');
+                return;
+            }
+            if ((n.type === 'support_chat' || n.type === 'support_ticket' || n.supportRequestId) && n.supportRequestId) {
+                activeSupportId = n.supportRequestId;
+                helpTab = 'detail';
+                navigateTo('/help');
+                return;
+            }
             if (['follow', 'follow_request', 'follow_accepted'].includes(n.type)) navigateTo('/u/' + (n.targetUsername || firstActor.username));
             else if (n.postId) openCommentsModal(n.postId);
             else if (firstActor.username) navigateTo('/u/' + firstActor.username);
         }
         async function markAllNotificationsRead() { await apiFetch('/api/notifications/read-all', { method: 'POST' }); refreshBadges(); renderNotificationsView(); showToast('Đã đánh dấu đọc tất cả.'); }
 
-        // ==================== HELP CENTER ("TRỢ GIÚP": GMAIL, CHAT TRỰC TIẾP, PHIẾU YÊU CẦU) ====================
+        // ==================== HELP CENTER ("TRỢ GIÚP": GMAIL, CHAT TRỰC TIẾP, PHIẾU DẠNG THƯ) ====================
         function getSupportStatusBadge(req) {
             if (req.status === 'closed') return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">Đã đóng</span>`;
+            if (req.status === 'answered') return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">Đã gửi thư phản hồi</span>`;
             if (req.escalatedToMother && !req.assignedAdminKey) return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">Chuyển lên QTV Mẹ</span>`;
             if (req.status === 'active' || req.assignedAdminKey) return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Đang được hỗ trợ</span>`;
             return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">Đang chờ tiếp nhận</span>`;
@@ -1498,9 +1706,59 @@
                 return `<div class="flex flex-col ${isMine ? 'items-end' : 'items-start'}"><span class="text-[10px] text-slate-400 mb-0.5 px-1">${escapeHtml(m.senderName || (m.senderRole === 'admin' ? 'Quản trị viên' : 'Thành viên'))} • ${formatMsgDateTime(m.createdAt)}</span><div class="max-w-[84%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm shadow-sm ${isMine ? (isAdminView ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-brand-600 text-white rounded-br-sm') : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm'}">${safeImg ? `<img src="${escapeHtml(safeImg)}" data-src="${escapeHtml(safeImg)}" onclick="openLightbox(this.dataset.src)" class="rounded-xl max-h-48 mb-1.5 cursor-zoom-in">` : ''}${m.content ? `<p class="whitespace-pre-line break-words">${escapeHtml(m.content)}</p>` : ''}</div></div>`;
             }).join('');
         }
+        function buildTicketLettersHTML(req) {
+            const msgs = Array.isArray(req.messages) ? req.messages : [];
+            const userLetter = msgs.find(m => m.senderRole === 'user');
+            const adminLetters = msgs.filter(m => m.senderRole === 'admin');
+            const sysNotes = msgs.filter(m => m.senderRole === 'system');
+            return `
+                <div class="p-5 space-y-4 bg-slate-50/70">
+                    <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2">
+                        <div class="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <span class="font-extrabold text-sky-700 uppercase tracking-wider"><i class="fa-solid fa-paper-plane mr-1"></i>Nội dung phiếu bạn đã gửi</span>
+                            <span>${formatMsgDateTime(userLetter?.createdAt || req.createdAt)}</span>
+                        </div>
+                        <div class="text-xs text-slate-500">Chủ đề: <strong>${escapeHtml(req.category)}</strong></div>
+                        ${userLetter?.content ? `<p class="text-sm text-slate-800 whitespace-pre-line leading-relaxed pt-1">${escapeHtml(userLetter.content)}</p>` : ''}
+                        ${userLetter?.image ? `<img src="${escapeHtml(safeMediaUrl(userLetter.image))}" data-src="${escapeHtml(safeMediaUrl(userLetter.image))}" onclick="openLightbox(this.dataset.src)" class="rounded-xl max-h-60 border border-slate-200 cursor-zoom-in mt-2">` : ''}
+                    </div>
+
+                    ${sysNotes.length > 0 ? `<div class="space-y-1">${sysNotes.map(s => `<div class="text-center text-[11px] font-semibold text-slate-500">• ${escapeHtml(s.content)} (${formatMsgDateTime(s.createdAt)})</div>`).join('')}</div>` : ''}
+
+                    <div class="space-y-3">
+                        <div class="text-xs font-extrabold uppercase tracking-wider text-brand-700 flex items-center gap-1.5">
+                            <i class="fa-solid fa-envelope-open-text"></i><span>Thư phản hồi từ Ban Quản Trị</span>
+                        </div>
+                        ${adminLetters.length === 0 ? `
+                            <div class="p-5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs sm:text-sm text-amber-900 text-center space-y-1">
+                                <div class="font-bold"><i class="fa-regular fa-hourglass-half mr-1.5"></i>Phiếu yêu cầu đang chờ Quản trị viên phản hồi</div>
+                                <p class="text-xs text-amber-800/80">Khi QTV tiếp nhận và gửi thư phản hồi, bạn sẽ nhận được thông báo dẫn thẳng về đây.</p>
+                            </div>
+                        ` : adminLetters.map(l => `
+                            <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-emerald-50/70 to-white border-2 border-brand-200 shadow-sm space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-brand-100">
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-7 h-7 rounded-full bg-brand-600 text-white flex items-center justify-center text-xs"><i class="fa-solid fa-shield-halved"></i></span>
+                                        <span class="font-bold text-sm text-slate-900">${escapeHtml(l.senderName || 'Ban Quản Trị')}</span>
+                                    </div>
+                                    <span class="text-[11px] text-slate-500">${formatMsgDateTime(l.createdAt)}</span>
+                                </div>
+                                ${l.content ? `<p class="text-sm text-slate-800 whitespace-pre-line leading-relaxed">${escapeHtml(l.content)}</p>` : ''}
+                                ${l.image ? `<img src="${escapeHtml(safeMediaUrl(l.image))}" data-src="${escapeHtml(safeMediaUrl(l.image))}" onclick="openLightbox(this.dataset.src)" class="rounded-xl max-h-60 border border-slate-200 cursor-zoom-in">` : ''}
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <div class="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                        <span>Phiếu yêu cầu xử lý qua thư phản hồi chính thức.</span>
+                        <button type="button" onclick="startOrOpenLiveSupportChat()" class="font-bold text-brand-600 hover:underline"><i class="fa-solid fa-comments mr-1"></i>Cần trao đổi trực tiếp? Mở Chat ngay</button>
+                    </div>
+                </div>
+            `;
+        }
         function appendOrRefreshSupportUserChat(req) {
             const box = document.getElementById('help-chat-scroll');
-            if (!box) return;
+            if (!box || req.type !== 'live_chat') return;
             const isT = Boolean(req.adminTyping) || activeSupportTypingIds.has(req.id);
             box.innerHTML = buildSupportMessagesHTML(req, false) + `<div data-support-typing-box="${escapeHtml(req.id)}" class="${isT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${req.assignedAdminName || 'Quản trị viên'} đang nhập`)}</div>`;
             box.scrollTop = box.scrollHeight;
@@ -1524,41 +1782,65 @@
                 const res = await apiFetch('/api/support/my');
                 mySupportRequestsCache = Array.isArray(res.requests) ? res.requests : [];
                 const activeReq = activeSupportId ? mySupportRequestsCache.find(r => r.id === activeSupportId) : null;
-                if (activeSupportId && !activeReq) activeSupportId = '';
+                if (activeSupportId && !activeReq) {
+                    activeSupportId = '';
+                    if (helpTab === 'detail' || helpTab === 'live_chat') helpTab = 'home';
+                }
                 const openLiveChat = mySupportRequestsCache.find(r => r.type === 'live_chat' && r.status !== 'closed');
 
                 let detailSection = '';
-                if (helpTab === 'live_chat' && activeReq) {
-                    const isT = Boolean(activeReq.adminTyping) || activeSupportTypingIds.has(activeReq.id);
-                    detailSection = `
-                        <div class="bg-white rounded-3xl border border-emerald-200 shadow-sm overflow-hidden">
-                            <div class="px-5 py-4 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2">
-                                <div class="flex items-center gap-3 min-w-0">
-                                    <button onclick="activeSupportId=''; helpTab='home'; renderHelpView()" class="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-brand-600"><i class="fa-solid fa-arrow-left text-xs"></i></button>
-                                    <div class="min-w-0">
-                                        <div class="flex items-center gap-2 flex-wrap">
-                                            <span class="font-bold text-sm sm:text-base text-slate-900 truncate">${escapeHtml(activeReq.subject || (activeReq.type === 'live_chat' ? 'Chat hỗ trợ trực tiếp' : 'Phiếu hỗ trợ'))}</span>
-                                            ${getSupportStatusBadge(activeReq)}
+                if ((helpTab === 'detail' || helpTab === 'live_chat') && activeReq) {
+                    if (activeReq.type === 'ticket') {
+                        detailSection = `
+                            <div class="bg-white rounded-3xl border border-sky-200 shadow-sm overflow-hidden">
+                                <div class="px-5 py-4 bg-gradient-to-r from-sky-50 to-indigo-50 border-b border-sky-100 flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <button onclick="activeSupportId=''; helpTab='home'; renderHelpView()" class="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-sky-600"><i class="fa-solid fa-arrow-left text-xs"></i></button>
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-2 flex-wrap">
+                                                <span class="px-2 py-0.5 rounded-lg bg-sky-600 text-white text-[10px] font-extrabold">🎫 PHIẾU YÊU CẦU</span>
+                                                <span class="font-bold text-sm sm:text-base text-slate-900 truncate">${escapeHtml(activeReq.subject)}</span>
+                                                ${getSupportStatusBadge(activeReq)}
+                                            </div>
+                                            <p class="text-xs text-slate-500 mt-0.5">${activeReq.assignedAdminName ? `QTV xử lý: <strong>${escapeHtml(activeReq.assignedAdminName)}</strong>` : 'Đang chờ Quản trị viên tiếp nhận'}</p>
                                         </div>
-                                        <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
-                                            ${activeReq.assignedAdminName ? `<span class="w-2 h-2 rounded-full ${activeReq.assignedAdminOnline ? 'bg-emerald-500' : 'bg-amber-400'} inline-block"></span><span>Phụ trách: <strong>${escapeHtml(activeReq.assignedAdminName)}</strong> ${activeReq.assignedAdminRole ? '(' + escapeHtml(activeReq.assignedAdminRole) + ')' : ''}</span>` : (activeReq.escalatedToMother ? 'Đang chuyển lên Quản trị viên mẹ tiếp nhận...' : 'Đã gửi tới toàn bộ Ban Quản Trị (Mẹ & Con)')}
-                                        </p>
                                     </div>
+                                    ${activeReq.status !== 'closed' ? `<button data-rid="${escapeHtml(activeReq.id)}" onclick="closeMySupportRequest(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold">Đóng phiếu</button>` : ''}
                                 </div>
-                                ${activeReq.status !== 'closed' ? `<button data-rid="${escapeHtml(activeReq.id)}" onclick="closeMySupportRequest(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold">Đóng phiên</button>` : ''}
-                            </div>
-                            <div id="help-chat-scroll" class="h-80 overflow-y-auto p-4 space-y-2.5 bg-slate-50/70">
-                                ${buildSupportMessagesHTML(activeReq, false)}
-                                <div data-support-typing-box="${escapeHtml(activeReq.id)}" class="${isT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${activeReq.assignedAdminName || 'Quản trị viên'} đang nhập`)}</div>
-                            </div>
-                            ${activeReq.status !== 'closed' ? `
-                                <form data-rid="${escapeHtml(activeReq.id)}" onsubmit="sendMySupportMessage(event, this.dataset.rid)" class="p-3 bg-white border-t border-slate-100 flex items-center gap-2">
-                                    <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0" title="Gửi ảnh"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendMySupportImage('${escapeHtml(activeReq.id)}', event)"></label>
-                                    <input id="help-chat-input" type="text" required maxlength="2000" data-rid="${escapeHtml(activeReq.id)}" oninput="emitSupportUserTyping(this.dataset.rid)" placeholder="Nhập tin nhắn trao đổi trực tiếp..." class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
-                                    <button id="help-chat-send-btn" type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow shrink-0">Gửi</button>
-                                </form>
-                            ` : `<div class="p-3 bg-slate-100 text-center text-xs text-slate-500 font-semibold">Phiên hỗ trợ này đã được đóng.</div>`}
-                        </div>`;
+                                ${buildTicketLettersHTML(activeReq)}
+                            </div>`;
+                    } else {
+                        const isT = Boolean(activeReq.adminTyping) || activeSupportTypingIds.has(activeReq.id);
+                        detailSection = `
+                            <div class="bg-white rounded-3xl border border-emerald-200 shadow-sm overflow-hidden">
+                                <div class="px-5 py-4 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <button onclick="activeSupportId=''; helpTab='home'; renderHelpView()" class="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-brand-600"><i class="fa-solid fa-arrow-left text-xs"></i></button>
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-2 flex-wrap">
+                                                <span class="font-bold text-sm sm:text-base text-slate-900 truncate">${escapeHtml(activeReq.subject || 'Chat hỗ trợ trực tiếp')}</span>
+                                                ${getSupportStatusBadge(activeReq)}
+                                            </div>
+                                            <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+                                                ${activeReq.assignedAdminName ? `<span class="w-2 h-2 rounded-full ${activeReq.assignedAdminOnline ? 'bg-emerald-500' : 'bg-amber-400'} inline-block"></span><span>Phụ trách: <strong>${escapeHtml(activeReq.assignedAdminName)}</strong> ${activeReq.assignedAdminRole ? '(' + escapeHtml(activeReq.assignedAdminRole) + ')' : ''}</span>` : (activeReq.escalatedToMother ? 'Đang chuyển lên Quản trị viên mẹ tiếp nhận...' : 'Đã gửi tới toàn bộ Ban Quản Trị (Mẹ & Con)')}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    ${activeReq.status !== 'closed' ? `<button data-rid="${escapeHtml(activeReq.id)}" onclick="closeMySupportRequest(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold">Đóng phiên</button>` : ''}
+                                </div>
+                                <div id="help-chat-scroll" class="h-80 overflow-y-auto p-4 space-y-2.5 bg-slate-50/70">
+                                    ${buildSupportMessagesHTML(activeReq, false)}
+                                    <div data-support-typing-box="${escapeHtml(activeReq.id)}" class="${isT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${activeReq.assignedAdminName || 'Quản trị viên'} đang nhập`)}</div>
+                                </div>
+                                ${activeReq.status !== 'closed' ? `
+                                    <form data-rid="${escapeHtml(activeReq.id)}" onsubmit="sendMySupportMessage(event, this.dataset.rid)" class="p-3 bg-white border-t border-slate-100 flex items-center gap-2">
+                                        <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0" title="Gửi ảnh"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendMySupportImage('${escapeHtml(activeReq.id)}', event)"></label>
+                                        <input id="help-chat-input" type="text" required maxlength="2000" data-rid="${escapeHtml(activeReq.id)}" oninput="emitSupportUserTyping(this.dataset.rid)" placeholder="Nhập tin nhắn trao đổi trực tiếp..." class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-brand-500 outline-none text-sm">
+                                        <button id="help-chat-send-btn" type="submit" class="px-4 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow shrink-0">Gửi</button>
+                                    </form>
+                                ` : `<div class="p-3 bg-slate-100 text-center text-xs text-slate-500 font-semibold">Phiên hỗ trợ này đã được đóng.</div>`}
+                            </div>`;
+                    }
                 } else if (helpTab === 'ticket_form') {
                     detailSection = `
                         <div class="bg-white rounded-3xl border border-sky-200 p-5 sm:p-6 shadow-sm space-y-4">
@@ -1567,7 +1849,7 @@
                                     <button onclick="helpTab='home'; renderHelpView()" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"><i class="fa-solid fa-arrow-left text-xs"></i></button>
                                     <h3 class="font-display font-bold text-lg text-slate-900">Gửi phiếu yêu cầu hỗ trợ</h3>
                                 </div>
-                                <span class="text-xs text-sky-700 font-bold bg-sky-50 px-3 py-1 rounded-full">Phản hồi realtime</span>
+                                <span class="text-xs text-sky-700 font-bold bg-sky-50 px-3 py-1 rounded-full">Trả lời qua thư</span>
                             </div>
                             <form onsubmit="submitSupportTicket(event)" class="space-y-3.5">
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1643,7 +1925,7 @@
                             <div class="space-y-2.5">
                                 <div class="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center text-xl border border-sky-100"><i class="fa-solid fa-ticket"></i></div>
                                 <h3 class="font-display font-bold text-base text-slate-900">Gửi phiếu yêu cầu</h3>
-                                <p class="text-xs text-slate-500 leading-relaxed">Gửi hồ sơ chi tiết kèm ảnh minh họa. QTV tiếp nhận sẽ trao đổi ngay trong phiếu.</p>
+                                <p class="text-xs text-slate-500 leading-relaxed">Gửi hồ sơ chi tiết kèm ảnh minh họa. QTV sẽ phản hồi bằng thư chính thức vào hộp thư này.</p>
                             </div>
                             <button type="button" onclick="activeSupportId=''; helpTab='ticket_form'; renderHelpView()" class="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-paper-plane"></i>
@@ -1656,18 +1938,18 @@
 
                     <div class="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-3">
                         <div class="flex items-center justify-between">
-                            <h3 class="font-display font-bold text-base text-slate-900">Lịch sử Chat &amp; Phiếu yêu cầu của bạn (${mySupportRequestsCache.length})</h3>
+                            <h3 class="font-display font-bold text-base text-slate-900">Hộp thư Phiếu yêu cầu &amp; Phiên Chat của bạn (${mySupportRequestsCache.length})</h3>
                         </div>
                         ${mySupportRequestsCache.length === 0 ? `<p class="text-xs text-slate-400 text-center py-6">Bạn chưa có phiên chat hay phiếu yêu cầu hỗ trợ nào.</p>` : `
                             <div class="space-y-2">
                                 ${mySupportRequestsCache.map(r => `
-                                    <button type="button" data-rid="${escapeHtml(r.id)}" onclick="activeSupportId=this.dataset.rid; helpTab='live_chat'; renderHelpView()" class="w-full p-3.5 rounded-2xl border ${activeSupportId === r.id ? 'border-brand-500 bg-brand-50/40' : 'border-slate-200 hover:bg-slate-50'} flex flex-wrap items-center justify-between gap-2 text-left">
+                                    <button type="button" data-rid="${escapeHtml(r.id)}" onclick="activeSupportId=this.dataset.rid; helpTab='detail'; renderHelpView()" class="w-full p-3.5 rounded-2xl border ${activeSupportId === r.id ? 'border-brand-500 bg-brand-50/40' : 'border-slate-200 hover:bg-slate-50'} flex flex-wrap items-center justify-between gap-2 text-left">
                                         <div class="min-w-0 flex-1">
                                             <div class="flex items-center gap-2 flex-wrap">
                                                 <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${r.type === 'live_chat' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800'}">${r.type === 'live_chat' ? '💬 Chat trực tiếp' : '🎫 Phiếu hỗ trợ'}</span>
                                                 <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(r.subject || 'Yêu cầu hỗ trợ')}</span>
                                             </div>
-                                            <p class="text-xs text-slate-500 mt-1 truncate">${r.assignedAdminName ? `Tiếp nhận: ${escapeHtml(r.assignedAdminName)} • ` : ''}${r.messages?.length ? escapeHtml(r.messages[r.messages.length - 1].content || '📷 Hình ảnh') : 'Chưa có tin nhắn'} • ${timeAgo(r.updatedAt)}</p>
+                                            <p class="text-xs text-slate-500 mt-1 truncate">${r.assignedAdminName ? `Tiếp nhận: ${escapeHtml(r.assignedAdminName)} • ` : ''}${r.messages?.length ? escapeHtml(r.messages[r.messages.length - 1].content || '📷 Hình ảnh') : 'Chưa có nội dung'} • ${timeAgo(r.updatedAt)}</p>
                                         </div>
                                         ${getSupportStatusBadge(r)}
                                     </button>
@@ -1690,7 +1972,7 @@
                 });
                 if (res.request?.id) {
                     activeSupportId = res.request.id;
-                    helpTab = 'live_chat';
+                    helpTab = 'detail';
                     await renderHelpView();
                     document.getElementById('help-chat-input')?.focus();
                 }
@@ -1718,7 +2000,7 @@
                 });
                 supportImageDraft = '';
                 showToast('Đã gửi phiếu yêu cầu hỗ trợ tới Ban Quản Trị!', 'success');
-                if (res.request?.id) { activeSupportId = res.request.id; helpTab = 'live_chat'; }
+                if (res.request?.id) { activeSupportId = res.request.id; helpTab = 'detail'; }
                 else helpTab = 'home';
                 await renderHelpView();
             } catch (err) { showToast(err.message, 'error'); } finally { if (btn) btn.disabled = false; }
@@ -1866,7 +2148,7 @@
         }
         function closeBlockedModal() { const m = document.getElementById('blocked-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
 
-        // LOCK / VIOLATIONS
+        // LOCK / VIOLATIONS / EVIDENCES
         function openLockModalFromBtn(btn) { const d = btn.dataset; openLockModal({ mode: d.mode || 'user', reportId: d.reportId || '', targetId: d.targetId || '', targetName: d.targetName || '', defaultReason: d.defaultReason || '' }); }
         function openLockModal(ctx) {
             lockModalCtx = ctx; document.getElementById('lm-target-name').textContent = `Đối tượng: ${ctx.targetName || ''}`;
@@ -1894,7 +2176,7 @@
                         method: 'POST', body: JSON.stringify({ code: ruleCode || undefined, useRuleEngine: Boolean(ruleCode), lockType, lockMode, durationMinutes, reason, blockDevice })
                     });
                 }
-                closeLockModal(); showToast('Đã áp dụng xử phạt tài khoản!', 'success'); renderAdminView();
+                closeLockModal(); showToast('Đã áp dụng xử phạt & lưu bằng chứng khóa!', 'success'); renderAdminView();
             } catch (err) { showToast(err.message, 'error'); }
         }
         async function viewUserViolations(uid, name) {
@@ -1907,12 +2189,60 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
         function closeViolationsModal() { const m = document.getElementById('violations-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+
+        async function viewUserEvidences(uid, name) {
+            try {
+                const res = await apiFetch(`/api/admin/users/${encodeURIComponent(uid)}/evidences`);
+                const list = Array.isArray(res.evidences) ? res.evidences : [];
+                const tu = res.targetUser || {};
+                document.getElementById('evidences-modal-title').textContent = `Bằng chứng khóa tài khoản • ${tu.displayName || name}`;
+                document.getElementById('evidences-modal-sub').textContent = tu.email ? `@${tu.username || ''} • ${tu.email} (${list.length} hồ sơ bằng chứng)` : `${list.length} hồ sơ bằng chứng`;
+                document.getElementById('evidences-modal-list').innerHTML = list.length === 0
+                    ? `<p class="text-sm text-slate-400 text-center py-8">Chưa có hồ sơ bằng chứng khóa nào được ghi nhận.</p>`
+                    : list.map(ev => {
+                        const imgs = Array.isArray(ev.offendingMedia) ? ev.offendingMedia : [];
+                        const snap = ev.snapshot || {};
+                        const recentP = Array.isArray(snap.recentPosts) ? snap.recentPosts : [];
+                        return `
+                            <div class="p-4 rounded-2xl border border-indigo-200 bg-slate-50/70 space-y-2.5 text-xs">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        ${(ev.codes || []).map(c => `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white font-extrabold">Mã ${escapeHtml(c)}</span>`).join('')}
+                                        <span class="px-2 py-0.5 rounded-full font-bold ${ev.isPermanent ? 'bg-slate-900 text-white' : 'bg-amber-100 text-amber-900'}">${ev.isPermanent ? 'Vĩnh viễn' : escapeHtml(ev.durationText || '')} (${ev.lockMode === 'interaction' ? 'Khóa tương tác' : 'Khóa ĐN'})</span>
+                                        <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">Kênh: ${escapeHtml(ev.channel || 'system')}</span>
+                                    </div>
+                                    <span class="text-slate-400 font-semibold">${formatMsgDateTime(ev.createdAt)}</span>
+                                </div>
+                                <div class="text-rose-800"><strong>Lý do khóa:</strong> ${escapeHtml(ev.reason)}</div>
+                                <div class="p-3 rounded-xl bg-white border border-rose-200/80 space-y-1">
+                                    <div class="text-[11px] font-extrabold uppercase text-rose-600">Nội dung / Hành vi bằng chứng:</div>
+                                    <p class="text-slate-800 whitespace-pre-line break-words">${escapeHtml(ev.offendingContent || '(Không có nội dung văn bản)')}</p>
+                                </div>
+                                ${imgs.length > 0 ? `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${imgs.map(im => `<img src="${escapeHtml(safeMediaUrl(im))}" data-src="${escapeHtml(safeMediaUrl(im))}" onclick="openLightbox(this.dataset.src)" class="rounded-xl h-24 w-full object-cover border cursor-zoom-in">`).join('')}</div>` : ''}
+                                <details class="bg-white rounded-xl border border-slate-200 p-2.5">
+                                    <summary class="cursor-pointer font-bold text-indigo-700">Xem Snapshot hồ sơ &amp; thiết bị tại thời điểm khóa</summary>
+                                    <div class="mt-2 space-y-1.5 text-[11px] text-slate-600">
+                                        <div><strong>Người thực hiện:</strong> ${escapeHtml(ev.lockedBy || 'system')}</div>
+                                        ${snap.ipHash ? `<div class="truncate"><strong>IP Hash:</strong> <code class="font-mono">${escapeHtml(snap.ipHash)}</code></div>` : ''}
+                                        ${snap.deviceHash ? `<div class="truncate"><strong>Device Hash:</strong> <code class="font-mono">${escapeHtml(snap.deviceHash)}</code></div>` : ''}
+                                        ${snap.profile ? `<div><strong>Hồ sơ lúc khóa:</strong> ${escapeHtml(snap.profile.displayName || '')} (@${escapeHtml(snap.profile.username || '')}) • DOB: ${escapeHtml(snap.profile.dob || 'N/A')}</div>` : ''}
+                                        ${recentP.length > 0 ? `<div><strong>Bài viết gần nhất lúc khóa:</strong><ul class="list-disc pl-4 mt-1 space-y-0.5">${recentP.map(rp => `<li>${escapeHtml(rp.content || '(Ảnh)')}</li>`).join('')}</ul></div>` : ''}
+                                    </div>
+                                </details>
+                            </div>
+                        `;
+                    }).join('');
+                const m = document.getElementById('evidences-modal'); m.classList.remove('hidden'); m.classList.add('flex');
+            } catch (err) { showToast(err.message, 'error'); }
+        }
+        function closeEvidencesModal() { const m = document.getElementById('evidences-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+
         function emitAppealAdminTyping(aid) { if (window.NSDN_TYPING?.sendAppealAdminTyping) window.NSDN_TYPING.sendAppealAdminTyping(aid, true); }
         function emitSupportAdminTyping(rid) { if (window.NSDN_TYPING?.sendSupportAdminTyping) window.NSDN_TYPING.sendSupportAdminTyping(rid, true); }
 
         function appendOrRefreshAdminSupportChat(req) {
             const box = document.getElementById('admin-sup-scroll-' + req.id);
-            if (!box) return;
+            if (!box || req.type !== 'live_chat') return;
             const isUserT = Boolean(req.userTyping) || activeSupportTypingIds.has(req.id);
             box.innerHTML = buildSupportMessagesHTML(req, true) + `<div data-support-typing-box="${escapeHtml(req.id)}" class="${isUserT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${req.userName || 'Người dùng'} đang nhập`)}</div>`;
             box.scrollTop = box.scrollHeight;
@@ -1923,6 +2253,7 @@
                 showToast('Bạn đã tiếp nhận hỗ trợ yêu cầu này!', 'success');
                 await renderAdminView();
                 document.getElementById('admin-sup-input-' + rid)?.focus();
+                document.getElementById('admin-ticket-reply-' + rid)?.focus();
             } catch (err) { showToast(err.message, 'error'); renderAdminView(); }
         }
         async function replyAdminSupport(e, rid) {
@@ -1939,6 +2270,21 @@
                     appendOrRefreshAdminSupportChat(req);
                 } else await renderAdminView(true);
             } catch (err) { showToast(err.message, 'error'); renderAdminView(true); }
+        }
+        async function replyAdminTicketLetter(e, rid) {
+            e.preventDefault();
+            const ta = document.getElementById('admin-ticket-reply-' + rid);
+            const closeChk = document.getElementById('admin-ticket-close-' + rid);
+            const content = ta?.value.trim();
+            if (!content) { showToast('Vui lòng nhập nội dung thư phản hồi.', 'warning'); return; }
+            try {
+                await apiFetch(`/api/admin/support/${encodeURIComponent(rid)}/reply-letter`, {
+                    method: 'POST',
+                    body: JSON.stringify({ content, closeTicket: Boolean(closeChk?.checked) })
+                });
+                showToast('Đã gửi thư phản hồi chính thức tới hộp thư người dùng!', 'success');
+                await renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
         async function sendAdminSupportImage(rid, event) {
             if (!event.target.files.length) return;
@@ -1966,6 +2312,14 @@
                 renderAdminView();
             } catch (err) { showToast(err.message, 'error'); }
         }
+        async function deleteClosedAdminSupport(rid) {
+            if (!confirm('Xóa vĩnh viễn phiên hỗ trợ đã đóng này khỏi hệ thống?')) return;
+            try {
+                await apiFetch(`/api/admin/support/${encodeURIComponent(rid)}`, { method: 'DELETE' });
+                showToast('Đã xóa phiên hỗ trợ đã đóng!', 'success');
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
+        }
         async function claimAdminAppeal(aid) {
             try {
                 await apiFetch(`/api/admin/appeals/${encodeURIComponent(aid)}/claim`, { method: 'POST' });
@@ -1984,16 +2338,16 @@
             } catch (err) { showToast(err.message, 'error'); }
         }
 
-        // ADMIN DASHBOARD (HỖ TRỢ CẢ QTV MẸ & QTV CON CHO KHÁNG CỰ & TRỢ GIÚP)
+        // ADMIN DASHBOARD
         async function renderAdminView(preserveInputs = false) {
             const container = document.getElementById('view-admin'), isMother = Boolean(currentUser.isMotherAdmin);
             const savedDrafts = {}; let focusedId = '';
             if (preserveInputs) {
                 focusedId = document.activeElement?.id || '';
-                container.querySelectorAll('input[id^="admin-apl-input-"], input[id^="admin-sup-input-"]').forEach(inp => { if (inp.value) savedDrafts[inp.id] = inp.value; });
+                container.querySelectorAll('input[id^="admin-apl-input-"], input[id^="admin-sup-input-"], textarea[id^="admin-ticket-reply-"]').forEach(inp => { if (inp.value) savedDrafts[inp.id] = inp.value; });
             }
 
-            const [repRes, pendingPostsRes, usersRes, supportRes, appealsRes, subRes, refRes, twoFaRes, auditRes, blockedDevRes] = await Promise.all([
+            const [repRes, pendingPostsRes, usersRes, supportRes, appealsRes, subRes, refRes, twoFaRes, auditRes, blockedDevRes, sysLockRes] = await Promise.all([
                 apiFetch('/api/admin/reports'),
                 adminTab === 'pending_posts' ? apiFetch('/api/admin/pending-posts').catch(() => ({ posts: [] })) : Promise.resolve({ posts: [] }),
                 adminTab === 'users' ? apiFetch(`/api/admin/users?status=${encodeURIComponent(adminUserStatusFilter)}&q=${encodeURIComponent(adminUserSearchQ)}`).catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
@@ -2003,8 +2357,14 @@
                 (isMother && adminTab === 'admins_refs') ? apiFetch('/api/admin/referrals').catch(() => ({ referrals: [] })) : Promise.resolve({ referrals: [] }),
                 (isMother && adminTab === 'security') ? apiFetch('/api/admin/2fa/status').catch(() => ({ enabled: false })) : Promise.resolve({ enabled: false }),
                 (isMother && adminTab === 'security') ? apiFetch('/api/admin/audit-logs').catch(() => ({ logs: [] })) : Promise.resolve({ logs: [] }),
-                (isMother && adminTab === 'security') ? apiFetch('/api/admin/blocked-devices').catch(() => ({ devices: [] })) : Promise.resolve({ devices: [] })
+                (isMother && adminTab === 'security') ? apiFetch('/api/admin/blocked-devices').catch(() => ({ devices: [] })) : Promise.resolve({ devices: [] }),
+                (isMother && adminTab === 'security') ? apiFetch('/api/admin/system-lockdown').catch(() => ({ lockdown: { isLocked: false }, totpEnabled: false })) : Promise.resolve({ lockdown: null, totpEnabled: false })
             ]);
+
+            if (isMother && sysLockRes?.lockdown) {
+                systemLockdownInfo = sysLockRes.lockdown;
+                syncMotherLockdownBanner(systemLockdownInfo);
+            }
 
             const reports = repRes.reports || [], stats = repRes.stats || {}, pendingPosts = pendingPostsRes.posts || [], adminUsers = usersRes.users || [], appeals = appealsRes.appeals || [];
             adminSupportCache = supportRes.requests || [];
@@ -2019,7 +2379,7 @@
             } else if (adminTab === 'reports') {
                 bodyHtml = `<div class="space-y-3">${reports.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có báo cáo vi phạm nào.</div>` : ''}${reports.map(r => `<div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3"><div class="flex items-center justify-between"><span class="px-3 py-1 rounded-full text-xs font-bold ${r.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}">${r.status === 'pending' ? 'Chờ xử lý' : 'Đã xử lý'}</span><span class="text-xs text-slate-400">${timeAgo(r.createdAt)}</span></div><div class="text-sm"><strong class="text-rose-600">Lý do: ${escapeHtml(r.reason)}</strong><p class="text-xs text-slate-500">Người báo cáo: @${escapeHtml(r.reporterUsername || 'user')} ${r.note ? '• ' + escapeHtml(r.note) : ''}</p></div>${r.post ? `<div class="p-3.5 rounded-2xl bg-slate-50 border text-xs"><div class="font-bold">@${escapeHtml(r.postAuthor?.username || '')} ${r.post.isHidden ? '(ĐÃ ẨN)' : ''}</div><p class="text-slate-600 mt-1">${escapeHtml(r.post.content || '')}</p></div>` : ''}${r.status === 'pending' ? `<div class="flex flex-wrap gap-2 pt-2">${r.post ? `<button data-rid="${escapeHtml(r.id)}" onclick="adminAction(this.dataset.rid, 'hide_post')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold">Ẩn bài</button>` : ''}${r.postAuthor && !r.postAuthor.isMotherAdmin ? `<button data-mode="report" data-report-id="${escapeHtml(r.id)}" data-target-id="${escapeHtml(r.postAuthor.id)}" data-target-name="${escapeHtml(r.postAuthor.displayName)}" data-default-reason="${escapeHtml(r.reason)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Khóa tài khoản</button>` : ''}<button data-rid="${escapeHtml(r.id)}" onclick="adminAction(this.dataset.rid, 'dismiss')" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Bỏ qua</button></div>` : ''}</div>`).join('')}</div>`;
             } else if (adminTab === 'users') {
-                bodyHtml = `<div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4"><div class="flex flex-wrap items-center gap-2.5"><div class="relative flex-1 min-w-[200px]"><i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i><input id="admin-user-search-input" type="text" value="${escapeHtml(adminUserSearchQ)}" onkeydown="if(event.key==='Enter'){adminUserSearchQ=this.value;renderAdminView();}" placeholder="Tìm tên, @username hoặc Gmail..." class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border text-sm outline-none focus:border-brand-500"></div><select onchange="adminUserStatusFilter=this.value;adminUserSearchQ=document.getElementById('admin-user-search-input').value;renderAdminView()" class="px-3 py-2.5 rounded-xl bg-slate-50 border text-xs font-bold"><option value="locked" ${adminUserStatusFilter === 'locked' ? 'selected' : ''}>Đang bị khóa</option><option value="pending_deletion" ${adminUserStatusFilter === 'pending_deletion' ? 'selected' : ''}>Đang chờ xóa</option><option value="all" ${adminUserStatusFilter === 'all' ? 'selected' : ''}>Tất cả</option></select><button onclick="adminUserSearchQ=document.getElementById('admin-user-search-input').value;renderAdminView()" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold">Tìm kiếm</button></div><div class="space-y-2.5">${adminUsers.length === 0 ? `<p class="text-center text-sm text-slate-400 py-8">Không tìm thấy tài khoản nào.</p>` : ''}${adminUsers.map(u => { const isAnyLocked = Boolean(u.isLocked || u.isInteractionLocked), canUnlock = isAnyLocked && !u.pendingDeletion && (isMother || (u.lockedByRole !== 'mother_admin' && !u.permanentBan)), canLock = !u.isMotherAdmin && !u.pendingDeletion && (isMother || u.role !== 'admin'); return `<div class="p-4 rounded-2xl border ${isAnyLocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200'} flex flex-wrap items-center justify-between gap-3"><div class="flex items-center gap-3 min-w-0 flex-1"><img src="${safeMediaUrl(u.avatar)}" class="w-10 h-10 rounded-full object-cover border shrink-0"><div class="min-w-0"><div class="flex flex-wrap items-center gap-1.5"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${escapeHtml(u.badge)}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.isUnder16 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">${u.isUnder16 ? '&lt; 16t' : '≥ 16t'}</span>${u.pendingDeletion ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Chờ xóa</span>` : (u.isLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">${u.permanentBan ? 'Khóa vĩnh viễn' : 'Khóa ĐN ' + escapeHtml(u.durationText)}</span>` : (u.isInteractionLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Khóa tương tác ${escapeHtml(u.durationText)}</span>` : ''))}</div><div class="text-xs text-slate-500 truncate">@${escapeHtml(u.username)} • ${escapeHtml(u.email)}</div>${isAnyLocked ? `<div class="text-xs text-rose-700 mt-1"><strong>Lý do:</strong> ${escapeHtml(u.banReason)}</div>` : ''}</div></div><div class="flex flex-wrap items-center gap-2 shrink-0"><button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="viewUserViolations(this.dataset.uid, this.dataset.uname)" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Lịch sử (${u.violationsCount || 0})</button>${canUnlock ? `<button data-uid="${escapeHtml(u.id)}" onclick="unlockUserAccount(this.dataset.uid)" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">Bỏ khóa</button>` : (!isAnyLocked && canLock ? `<button data-mode="user" data-target-id="${escapeHtml(u.id)}" data-target-name="${escapeHtml(u.displayName)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-amber-50 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}${isMother && !u.isMotherAdmin ? `<button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="deleteUserImmediately(this.dataset.uid, this.dataset.uname)" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold shadow">Xóa vĩnh viễn</button>` : ''}</div></div>`; }).join('')}</div></div>`;
+                bodyHtml = `<div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4"><div class="flex flex-wrap items-center gap-2.5"><div class="relative flex-1 min-w-[200px]"><i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i><input id="admin-user-search-input" type="text" value="${escapeHtml(adminUserSearchQ)}" onkeydown="if(event.key==='Enter'){adminUserSearchQ=this.value;renderAdminView();}" placeholder="Tìm tên, @username hoặc Gmail..." class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border text-sm outline-none focus:border-brand-500"></div><select onchange="adminUserStatusFilter=this.value;adminUserSearchQ=document.getElementById('admin-user-search-input').value;renderAdminView()" class="px-3 py-2.5 rounded-xl bg-slate-50 border text-xs font-bold"><option value="locked" ${adminUserStatusFilter === 'locked' ? 'selected' : ''}>Đang bị khóa</option><option value="pending_deletion" ${adminUserStatusFilter === 'pending_deletion' ? 'selected' : ''}>Đang chờ xóa</option><option value="all" ${adminUserStatusFilter === 'all' ? 'selected' : ''}>Tất cả</option></select><button onclick="adminUserSearchQ=document.getElementById('admin-user-search-input').value;renderAdminView()" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold">Tìm kiếm</button></div><div class="space-y-2.5">${adminUsers.length === 0 ? `<p class="text-center text-sm text-slate-400 py-8">Không tìm thấy tài khoản nào.</p>` : ''}${adminUsers.map(u => { const isAnyLocked = Boolean(u.isLocked || u.isInteractionLocked), canUnlock = isAnyLocked && !u.pendingDeletion && (isMother || (u.lockedByRole !== 'mother_admin' && !u.permanentBan)), canLock = !u.isMotherAdmin && !u.pendingDeletion && (isMother || u.role !== 'admin'); return `<div class="p-4 rounded-2xl border ${isAnyLocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200'} flex flex-wrap items-center justify-between gap-3"><div class="flex items-center gap-3 min-w-0 flex-1"><img src="${safeMediaUrl(u.avatar)}" class="w-10 h-10 rounded-full object-cover border shrink-0"><div class="min-w-0"><div class="flex flex-wrap items-center gap-1.5"><span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.displayName)}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${escapeHtml(u.badge)}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.isUnder16 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">${u.isUnder16 ? '&lt; 16t' : '≥ 16t'}</span>${u.pendingDeletion ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Chờ xóa</span>` : (u.isLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">${u.permanentBan ? 'Khóa vĩnh viễn' : 'Khóa ĐN ' + escapeHtml(u.durationText)}</span>` : (u.isInteractionLocked ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">Khóa tương tác ${escapeHtml(u.durationText)}</span>` : ''))}</div><div class="text-xs text-slate-500 truncate">@${escapeHtml(u.username)} • ${escapeHtml(u.email)}</div>${isAnyLocked ? `<div class="text-xs text-rose-700 mt-1"><strong>Lý do:</strong> ${escapeHtml(u.banReason)}</div>` : ''}</div></div><div class="flex flex-wrap items-center gap-2 shrink-0"><button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="viewUserViolations(this.dataset.uid, this.dataset.uname)" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Lịch sử (${u.violationsCount || 0})</button>${isMother && !u.isMotherAdmin ? `<button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="viewUserEvidences(this.dataset.uid, this.dataset.uname)" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold"><i class="fa-solid fa-folder-open mr-1"></i>Bằng chứng (${u.evidencesCount || 0})</button>` : ''}${canUnlock ? `<button data-uid="${escapeHtml(u.id)}" onclick="unlockUserAccount(this.dataset.uid)" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold shadow">Bỏ khóa</button>` : (!isAnyLocked && canLock ? `<button data-mode="user" data-target-id="${escapeHtml(u.id)}" data-target-name="${escapeHtml(u.displayName)}" onclick="openLockModalFromBtn(this)" class="px-3.5 py-2 rounded-xl bg-amber-50 text-amber-700 text-xs font-bold">Khóa TK</button>` : '')}${isMother && !u.isMotherAdmin ? `<button data-uid="${escapeHtml(u.id)}" data-uname="${escapeHtml(u.displayName)}" onclick="deleteUserImmediately(this.dataset.uid, this.dataset.uname)" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold shadow">Xóa vĩnh viễn</button>` : ''}</div></div>`; }).join('')}</div></div>`;
             } else if (adminTab === 'support') {
                 let filteredSup = adminSupportCache;
                 if (adminSupportFilter === 'live_chat') filteredSup = filteredSup.filter(r => r.type === 'live_chat');
@@ -2028,44 +2388,70 @@
 
                 bodyHtml = `
                     <div class="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap gap-1.5 text-xs font-bold shadow-sm">
-                        ${[['all', 'Tất cả (' + adminSupportCache.length + ')'], ['live_chat', '💬 Chat trực tiếp'], ['ticket', '🎫 Phiếu yêu cầu'], ['waiting', '⏳ Chờ tiếp nhận / Chuyển cấp']].map(([k, lbl]) => `<button onclick="adminSupportFilter='${k}'; renderAdminView()" class="px-3 py-2 rounded-xl ${adminSupportFilter === k ? 'bg-brand-600 text-white shadow' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}">${lbl}</button>`).join('')}
+                        ${[['all', 'Tất cả (' + adminSupportCache.length + ')'], ['live_chat', '💬 Chat trực tiếp'], ['ticket', '🎫 Phiếu yêu cầu (Thư)'], ['waiting', '⏳ Chờ tiếp nhận / Chuyển cấp']].map(([k, lbl]) => `<button onclick="adminSupportFilter='${k}'; renderAdminView()" class="px-3 py-2 rounded-xl ${adminSupportFilter === k ? 'bg-brand-600 text-white shadow' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}">${lbl}</button>`).join('')}
                     </div>
                     <div class="space-y-4">
                         ${filteredSup.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-sm text-slate-400">Chưa có yêu cầu hỗ trợ nào trong mục này.</div>` : ''}
                         ${filteredSup.map(r => {
-                            const isUserT = Boolean(r.userTyping) || activeSupportTypingIds.has(r.id);
+                            const isUserT = r.type === 'live_chat' && (Boolean(r.userTyping) || activeSupportTypingIds.has(r.id));
+                            const isFocused = focusedAdminSupportId && focusedAdminSupportId === r.id;
+                            const canManage = !r.lockedByOtherAdmin && (!r.escalatedToMother || isMother);
                             let actionArea = '';
+
                             if (r.lockedByOtherAdmin) {
-                                actionArea = `<div class="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs text-slate-600 flex items-center gap-2"><i class="fa-solid fa-lock text-slate-500"></i><span>Yêu cầu này đã được <strong>${escapeHtml(r.assignedAdminName || 'Quản trị viên khác')}</strong> tham gia tiếp nhận. Bạn không thể tham gia vào khung chat này.</span></div>`;
+                                actionArea = `<div class="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs text-slate-600 flex items-center gap-2"><i class="fa-solid fa-lock text-slate-500"></i><span>Yêu cầu này đã được <strong>${escapeHtml(r.assignedAdminName || 'Quản trị viên khác')}</strong> tiếp nhận xử lý.</span></div>`;
                             } else if (r.escalatedToMother && !isMother) {
                                 actionArea = `<div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-800 flex items-center gap-2"><i class="fa-solid fa-arrow-up-right-from-square"></i><span>Trường hợp này đã được chuyển lên <strong>Quản trị viên mẹ</strong> tiếp nhận xử lý.</span></div>`;
-                            } else if (r.status === 'closed') {
-                                actionArea = `<div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-52 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">${buildSupportMessagesHTML(r, true)}</div>`;
-                            } else if (!r.isClaimedByMe) {
-                                actionArea = `
-                                    <div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-52 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">
-                                        ${buildSupportMessagesHTML(r, true)}
-                                        <div data-support-typing-box="${escapeHtml(r.id)}" class="${isUserT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${r.userName || 'Người dùng'} đang nhập`)}</div>
-                                    </div>
-                                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                        <span class="text-xs text-slate-500">Bấm "Tham gia hỗ trợ" để nhận độc quyền xử lý yêu cầu này.</span>
-                                        <button data-rid="${escapeHtml(r.id)}" onclick="claimAdminSupport(this.dataset.rid)" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-hand-holding-heart mr-1.5"></i>Tham gia hỗ trợ</button>
-                                    </div>`;
+                            } else if (r.type === 'ticket') {
+                                const ticketBoxHtml = `<div class="rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden">${buildSupportMessagesHTML(r, true)}</div>`;
+                                if (r.status === 'closed') {
+                                    actionArea = ticketBoxHtml;
+                                } else if (!r.isClaimedByMe) {
+                                    actionArea = `${ticketBoxHtml}<div class="flex flex-wrap items-center justify-between gap-2 pt-1"><span class="text-xs text-slate-500">Nhận phiếu để soạn thư phản hồi chính thức tới hộp thư người dùng.</span><button data-rid="${escapeHtml(r.id)}" onclick="claimAdminSupport(this.dataset.rid)" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-envelope-open mr-1.5"></i>Tiếp nhận phiếu</button></div>`;
+                                } else {
+                                    actionArea = `
+                                        ${ticketBoxHtml}
+                                        <form data-rid="${escapeHtml(r.id)}" onsubmit="replyAdminTicketLetter(event, this.dataset.rid)" class="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2.5">
+                                            <div class="text-xs font-extrabold text-sky-900"><i class="fa-solid fa-pen-nib mr-1.5"></i>Soạn thư phản hồi gửi về hộp thư của ${escapeHtml(r.userName)}</div>
+                                            <textarea id="admin-ticket-reply-${escapeHtml(r.id)}" rows="3" required maxlength="2500" placeholder="Nhập nội dung thư trả lời chính thức..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs sm:text-sm outline-none focus:border-sky-500"></textarea>
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                                                    <input id="admin-ticket-close-${escapeHtml(r.id)}" type="checkbox" class="accent-sky-600">
+                                                    <span>Đóng phiếu sau khi gửi thư</span>
+                                                </label>
+                                                <button type="submit" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-paper-plane mr-1.5"></i>Gửi thư phản hồi</button>
+                                            </div>
+                                        </form>`;
+                                }
                             } else {
-                                actionArea = `
-                                    <div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-64 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">
-                                        ${buildSupportMessagesHTML(r, true)}
-                                        <div data-support-typing-box="${escapeHtml(r.id)}" class="${isUserT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${r.userName || 'Người dùng'} đang nhập`)}</div>
-                                    </div>
-                                    <form data-rid="${escapeHtml(r.id)}" onsubmit="replyAdminSupport(event, this.dataset.rid)" class="flex items-center gap-2">
-                                        <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0 border border-slate-200"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendAdminSupportImage('${escapeHtml(r.id)}', event)"></label>
-                                        <input id="admin-sup-input-${escapeHtml(r.id)}" data-rid="${escapeHtml(r.id)}" type="text" required oninput="emitSupportAdminTyping(this.dataset.rid)" placeholder="Nhập phản hồi realtime cho ${escapeHtml(r.userName)}..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border text-xs sm:text-sm outline-none focus:border-indigo-500">
-                                        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow">Gửi</button>
-                                    </form>`;
+                                if (r.status === 'closed') {
+                                    actionArea = `<div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-52 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">${buildSupportMessagesHTML(r, true)}</div>`;
+                                } else if (!r.isClaimedByMe) {
+                                    actionArea = `
+                                        <div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-52 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">
+                                            ${buildSupportMessagesHTML(r, true)}
+                                            <div data-support-typing-box="${escapeHtml(r.id)}" class="${isUserT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${r.userName || 'Người dùng'} đang nhập`)}</div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                            <span class="text-xs text-slate-500">Bấm "Tham gia hỗ trợ" để nhận độc quyền chat trực tiếp.</span>
+                                            <button data-rid="${escapeHtml(r.id)}" onclick="claimAdminSupport(this.dataset.rid)" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow"><i class="fa-solid fa-hand-holding-heart mr-1.5"></i>Tham gia hỗ trợ</button>
+                                        </div>`;
+                                } else {
+                                    actionArea = `
+                                        <div id="admin-sup-scroll-${escapeHtml(r.id)}" class="max-h-64 overflow-y-auto p-3 rounded-2xl bg-slate-50 border space-y-2">
+                                            ${buildSupportMessagesHTML(r, true)}
+                                            <div data-support-typing-box="${escapeHtml(r.id)}" class="${isUserT ? 'flex' : 'hidden'} items-start pt-1">${renderTypingBubbleHTML(`${r.userName || 'Người dùng'} đang nhập`)}</div>
+                                        </div>
+                                        <form data-rid="${escapeHtml(r.id)}" onsubmit="replyAdminSupport(event, this.dataset.rid)" class="flex items-center gap-2">
+                                            <label class="w-9 h-9 rounded-xl hover:bg-slate-100 text-brand-600 flex items-center justify-center cursor-pointer shrink-0 border border-slate-200"><i class="fa-regular fa-image"></i><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="sendAdminSupportImage('${escapeHtml(r.id)}', event)"></label>
+                                            <input id="admin-sup-input-${escapeHtml(r.id)}" data-rid="${escapeHtml(r.id)}" type="text" required oninput="emitSupportAdminTyping(this.dataset.rid)" placeholder="Nhập phản hồi realtime cho ${escapeHtml(r.userName)}..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border text-xs sm:text-sm outline-none focus:border-indigo-500">
+                                            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow">Gửi</button>
+                                        </form>`;
+                                }
                             }
 
                             return `
-                                <div class="bg-white rounded-3xl border ${r.escalatedToMother ? 'border-indigo-300' : (r.status === 'waiting' ? 'border-amber-300' : 'border-slate-200')} p-5 shadow-sm space-y-3">
+                                <div id="admin-sup-card-${escapeHtml(r.id)}" class="bg-white rounded-3xl border ${isFocused ? 'ring-2 ring-brand-500 border-brand-500' : (r.escalatedToMother ? 'border-indigo-300' : (r.status === 'waiting' ? 'border-amber-300' : 'border-slate-200'))} p-5 shadow-sm space-y-3">
                                     <div class="flex flex-wrap items-center justify-between gap-2">
                                         <div class="flex items-center gap-2.5 min-w-0">
                                             <div class="relative shrink-0">
@@ -2084,7 +2470,8 @@
                                         <div class="flex flex-wrap items-center gap-1.5">
                                             ${getSupportStatusBadge(r)}
                                             ${r.isClaimedByMe && !isMother && r.status !== 'closed' ? `<button data-rid="${escapeHtml(r.id)}" onclick="escalateAdminSupport(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200">Gửi lên QTV Mẹ</button>` : ''}
-                                            ${(r.isClaimedByMe || (!r.lockedByOtherAdmin && (!r.escalatedToMother || isMother))) && r.status !== 'closed' ? `<button data-rid="${escapeHtml(r.id)}" onclick="closeAdminSupport(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Đóng</button>` : ''}
+                                            ${canManage && r.status !== 'closed' ? `<button data-rid="${escapeHtml(r.id)}" onclick="closeAdminSupport(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-bold">Đóng</button>` : ''}
+                                            ${canManage && r.status === 'closed' ? `<button data-rid="${escapeHtml(r.id)}" onclick="deleteClosedAdminSupport(this.dataset.rid)" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 text-xs font-bold"><i class="fa-solid fa-trash-can mr-1"></i>Xóa phiên</button>` : ''}
                                         </div>
                                     </div>
                                     ${r.escalatedToMother ? `<div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900"><strong>Chuyển cấp từ ${escapeHtml(r.escalatedByName || 'QTV Con')}:</strong> ${escapeHtml(r.escalatedNote || 'Cần Quản trị viên mẹ hỗ trợ xử lý.')}</div>` : ''}
@@ -2112,14 +2499,63 @@
             } else if (adminTab === 'admins_refs' && isMother) {
                 bodyHtml = `<div class="space-y-4"><div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4"><h3 class="font-display font-bold text-lg text-slate-900">Quản lý Quản trị viên</h3><form onsubmit="addSubAdmin(event)" class="flex flex-wrap gap-2"><input id="sub-admin-email" type="email" required placeholder="Nhập Gmail cấp quyền QTV con..." class="flex-1 min-w-[220px] px-3.5 py-2.5 rounded-xl bg-slate-50 border text-sm outline-none"><button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-bold">+ Thêm QTV Con</button></form><div class="space-y-2">${motherAdmins.map(m => `<div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-center justify-between gap-2"><div class="min-w-0"><div class="font-bold text-sm text-indigo-950 truncate">${escapeHtml(m.displayName)}</div><div class="text-xs text-indigo-700 truncate">${escapeHtml(m.email)}</div></div><span class="px-2.5 py-1 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">QTV Mẹ</span></div>`).join('')}${subAdmins.map(s => `<div class="p-3 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><div class="font-bold text-sm truncate">${escapeHtml(s.displayName)}</div><div class="text-xs text-slate-500 truncate">${escapeHtml(s.email)}</div></div><div class="flex items-center gap-1.5"><button data-email="${escapeHtml(s.email)}" onclick="removeSubAdmin(this.dataset.email, false)" class="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 text-xs font-bold">Gỡ quyền</button><button data-email="${escapeHtml(s.email)}" onclick="removeSubAdmin(this.dataset.email, true)" class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold">Xóa TK</button></div></div>`).join('')}</div></div><div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4"><h3 class="font-display font-bold text-lg text-slate-900">Quản lý Mã giới thiệu</h3><form onsubmit="createReferralCode(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-50 border"><input id="ref-code-input" type="text" required minlength="3" maxlength="24" placeholder="Mã (VD: VIP2026)" class="px-3.5 py-2.5 rounded-xl bg-white border text-sm font-mono font-bold uppercase"><input id="ref-name-input" type="text" required maxlength="60" placeholder="Tên người giới thiệu" class="px-3.5 py-2.5 rounded-xl bg-white border text-sm font-semibold"><select id="ref-tier-select" class="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-white border text-sm font-bold"><option value="normal">TÀI KHOẢN THƯỜNG</option><option value="premium">TÀI KHOẢN CAO CẤP</option></select><textarea id="ref-privilege-input" rows="2" maxlength="300" placeholder="Đặc quyền..." class="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-white border text-sm"></textarea><button type="submit" class="sm:col-span-2 py-2.5 rounded-xl bg-brand-600 text-white text-sm font-bold shadow">+ Tạo mã giới thiệu</button></form><div class="space-y-2.5">${referrals.map(r => `<div class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3"><div class="space-y-1 min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold">${escapeHtml(r.code)}</span><span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${r.accountTier === 'premium' ? 'bg-amber-100 text-amber-900' : 'bg-brand-50 text-brand-700'}">${escapeHtml(r.accountTierLabel)}</span><span class="text-[11px] text-slate-400">${r.usedCount || 0} lượt</span></div><div class="text-xs"><strong>Người GT:</strong> ${escapeHtml(r.referrerName)}</div></div><button data-code="${escapeHtml(r.code)}" onclick="deleteReferralCode(this.dataset.code)" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold">Xóa mã</button></div>`).join('')}</div></div></div>`;
             } else if (adminTab === 'security' && isMother) {
-                const is2FAOn = Boolean(twoFaRes.enabled);
+                const is2FAOn = Boolean(twoFaRes.enabled || sysLockRes?.totpEnabled);
+                const ld = sysLockRes?.lockdown || { isLocked: false };
+                const nowLocalIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
                 bodyHtml = `
                     <div class="space-y-4">
+                        <div class="bg-white rounded-3xl border-2 ${ld.isLocked ? 'border-rose-400 bg-rose-50/30' : 'border-rose-200'} p-5 sm:p-6 shadow-sm space-y-4">
+                            <div class="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <h3 class="font-display font-bold text-lg text-rose-700 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span>Khóa cứng toàn bộ hệ thống (Chỉ QTV Mẹ)</span></h3>
+                                    <p class="text-xs text-slate-600 mt-0.5">Chặn cứng toàn bộ người dùng &amp; QTV Con khỏi hệ thống. <strong>Bắt buộc xác thực 2FA</strong> để khóa hoặc mở.</p>
+                                </div>
+                                <span class="px-3 py-1 rounded-full text-xs font-extrabold ${ld.isLocked ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600'}">${ld.isLocked ? (ld.scheduled ? 'ĐÃ LÊN LỊCH KHÓA' : 'ĐANG KHÓA CỨNG') : 'HỆ THỐNG BÌNH THƯỜNG'}</span>
+                            </div>
+
+                            ${!is2FAOn ? `
+                                <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
+                                    <i class="fa-solid fa-key mr-1.5"></i>Bạn phải bật <strong>Xác thực 2 lớp (2FA)</strong> ở khung bên dưới trước khi sử dụng chức năng Khóa cứng hệ thống.
+                                </div>
+                            ` : (ld.isLocked ? `
+                                <div class="p-4 rounded-2xl bg-white border border-rose-200 space-y-2 text-xs sm:text-sm">
+                                    <div><strong>Nội dung thông báo:</strong> ${escapeHtml(ld.message)}</div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                                        <div class="p-2.5 rounded-xl bg-slate-50 border"><strong>Giờ chặn:</strong> ${ld.startAt ? new Date(ld.startAt).toLocaleString('vi-VN') : 'Ngay lập tức'}</div>
+                                        <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200"><strong>Giờ mở dự kiến:</strong> ${ld.unlockAt ? new Date(ld.unlockAt).toLocaleString('vi-VN') : 'Mở thủ công'}</div>
+                                    </div>
+                                </div>
+                                <button type="button" onclick="unlockSystemLockdown()" class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold shadow flex items-center justify-center gap-2">
+                                    <i class="fa-solid fa-unlock"></i><span>Mở khóa toàn bộ hệ thống ngay (Yêu cầu 2FA)</span>
+                                </button>
+                            ` : `
+                                <form onsubmit="enableSystemLockdown(event)" class="space-y-3 p-4 rounded-2xl bg-rose-50/60 border border-rose-200">
+                                    <div>
+                                        <label class="block text-xs font-bold text-rose-900 mb-1">Nội dung thông báo hiển thị cho người dùng *</label>
+                                        <textarea id="sys-lock-msg" rows="2" required minlength="3" maxlength="500" placeholder="VD: Hệ thống tạm khóa bảo trì nâng cấp bảo mật. Vui lòng quay lại sau..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-rose-200 text-sm outline-none focus:border-rose-500"></textarea>
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-xs font-bold text-slate-700 mb-1">Giờ bắt đầu chặn (để trống = ngay bây giờ)</label>
+                                            <input id="sys-lock-start" type="datetime-local" min="${nowLocalIso}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold outline-none">
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs font-bold text-slate-700 mb-1">Giờ tự động mở (để trống = mở thủ công)</label>
+                                            <input id="sys-lock-end" type="datetime-local" min="${nowLocalIso}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold outline-none">
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold shadow flex items-center justify-center gap-2">
+                                        <i class="fa-solid fa-lock"></i><span>Kích hoạt Khóa cứng Toàn hệ thống (Nhập 2FA)</span>
+                                    </button>
+                                </form>
+                            `)}
+                        </div>
+
                         <div class="bg-white rounded-3xl border border-indigo-200 p-5 sm:p-6 shadow-sm space-y-4">
                             <div class="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                     <h3 class="font-display font-bold text-lg text-slate-900 flex items-center gap-2"><i class="fa-solid fa-shield-halved text-indigo-600"></i><span>Xác thực 2 lớp (2FA / Google Authenticator)</span></h3>
-                                    <p class="text-xs text-slate-500 mt-0.5">Bắt buộc nhập mã 6 số mỗi khi xóa vĩnh viễn user, quản lý QTV Con hoặc tạo/xóa mã giới thiệu.</p>
+                                    <p class="text-xs text-slate-500 mt-0.5">Bắt buộc nhập mã 6 số mỗi khi khóa cứng hệ thống, xóa vĩnh viễn user, quản lý QTV Con hoặc tạo/xóa mã giới thiệu.</p>
                                 </div>
                                 <span class="px-3 py-1 rounded-full text-xs font-extrabold ${is2FAOn ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${is2FAOn ? 'ĐANG BẬT 2FA' : 'CHƯA BẬT 2FA'}</span>
                             </div>
@@ -2174,12 +2610,17 @@
                     <button onclick="adminTab='support'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'support' ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Chat &amp; Hỗ trợ (${stats.pendingSupportCount || 0})</button>
                     <button onclick="adminTab='appeals'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'appeals' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">Kháng cự</button>
                     ${isMother ? `<button onclick="adminTab='admins_refs'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'admins_refs' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">QTV &amp; Mã GT</button>` : ''}
-                    ${isMother ? `<button onclick="adminTab='security'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'security' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">2FA &amp; Nhật ký</button>` : ''}
+                    ${isMother ? `<button onclick="adminTab='security'; renderAdminView()" class="flex-1 py-2.5 px-3 rounded-xl ${adminTab === 'security' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">2FA &amp; Khóa HT</button>` : ''}
                 </div>
                 ${bodyHtml}
             `;
 
             container.querySelectorAll('div[id^="admin-sup-scroll-"]').forEach(sc => { sc.scrollTop = sc.scrollHeight; });
+            if (focusedAdminSupportId && adminTab === 'support') {
+                const targetCard = document.getElementById('admin-sup-card-' + focusedAdminSupportId);
+                if (targetCard) targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                focusedAdminSupportId = '';
+            }
             if (preserveInputs) {
                 Object.entries(savedDrafts).forEach(([id, val]) => { const el = document.getElementById(id); if (el) el.value = val; });
                 if (focusedId) {
@@ -2187,6 +2628,38 @@
                     if (fel) { fel.focus(); if (typeof fel.setSelectionRange === 'function') { const len = fel.value.length; fel.setSelectionRange(len, len); } }
                 }
             }
+        }
+
+        async function enableSystemLockdown(e) {
+            e.preventDefault();
+            const message = document.getElementById('sys-lock-msg').value.trim();
+            const startRaw = document.getElementById('sys-lock-start').value;
+            const endRaw = document.getElementById('sys-lock-end').value;
+            const startAt = startRaw ? new Date(startRaw).getTime() : Date.now();
+            const unlockAt = endRaw ? new Date(endRaw).getTime() : 0;
+            try {
+                const res = await apiFetch('/api/admin/system-lockdown', {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'lock', message, startAt, unlockAt })
+                });
+                systemLockdownInfo = res.lockdown || null;
+                syncMotherLockdownBanner(systemLockdownInfo);
+                showToast('Đã kích hoạt Khóa cứng Toàn hệ thống!', 'success');
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
+        }
+        async function unlockSystemLockdown() {
+            if (!confirm('Xác nhận mở khóa toàn bộ hệ thống cho người dùng truy cập lại?')) return;
+            try {
+                const res = await apiFetch('/api/admin/system-lockdown', {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'unlock' })
+                });
+                systemLockdownInfo = res.lockdown || { isLocked: false };
+                syncMotherLockdownBanner(systemLockdownInfo);
+                showToast('Đã mở khóa toàn bộ hệ thống!', 'success');
+                renderAdminView();
+            } catch (err) { showToast(err.message, 'error'); }
         }
 
         async function initSetup2FA() {
